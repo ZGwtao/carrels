@@ -1,0 +1,17 @@
+/* Copyright 2026, UNSW */
+/* SPDX-License-Identifier: BSD-2-Clause */
+
+/ {
+	intc@8000000 {
+		phandle = <0x8001>;
+		interrupts = <1 9 4>;
+		reg = <0 0x8000000 0 0x10000 0 0x8010000 0 0x10000
+		       0 0x8030000 0 0x10000 0 0x8040000 0 0x10000>;
+		compatible = "arm,cortex-a15-gic";
+		ranges;
+		#size-cells = <2>;
+		#address-cells = <2>;
+		interrupt-controller;
+		#interrupt-cells = <3>;
+	};
+};
