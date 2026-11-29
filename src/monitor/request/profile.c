@@ -80,3 +80,18 @@ seL4_MessageInfo_t monitor_call_profile(seL4_Word pc_id, seL4_Word metric)
 
     return microkit_msginfo_new(MON_NO_ERROR, 3);
 }
+
+seL4_MessageInfo_t monitor_call_profile_report(microkit_channel ch, uint64_t value)
+{
+    microkit_channel pc_id = monitor_get_pcid_from_ch(ch);
+
+    /* A report belongs to the calling Protocon. Deriving the owner from the
+     * channel prevents issuers and peer Protocons from writing its value. */
+    if (pc_id == INVALID_PC_ID) {
+        return microkit_msginfo_new(MON_INVALID_CALL, 0);
+    }
+
+    monitor_profile_set((unsigned int)pc_id, PC_PROFILE_REPORT, value);
+
+    return microkit_msginfo_new(MON_NO_ERROR, 0);
+}

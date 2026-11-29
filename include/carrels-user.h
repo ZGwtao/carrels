@@ -22,6 +22,7 @@
 #define PC_MONITOR_CALL_DEPLOY_RESULT (23)
 #define PC_MONITOR_CALL_PROFILE (24)
 #define PC_MONITOR_CALL_QUERY_EXIT_REASON (25)
+#define PC_MONITOR_CALL_PROFILE_REPORT (26)
 
 /* Describes why a Protocon's most recent active lifecycle ended. NONE is set
  * before a new payload starts and remains set until that lifecycle exits. */
@@ -68,6 +69,7 @@ enum {
     PC_PROFILE_DEPLOY_TOTAL,
     PC_PROFILE_RECLAIM_TOTAL,
     PC_PROFILE_LIFECYCLE_TOTAL,
+    PC_PROFILE_REPORT,
     PC_PROFILE_COUNT,
 };
 

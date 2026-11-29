@@ -101,3 +101,4 @@ void monitor_profile_complete_reclaim(unsigned int pc_id);
 void monitor_profile_fail(unsigned int pc_id);
 
 seL4_MessageInfo_t monitor_call_profile(seL4_Word pc_id, seL4_Word metric);
+seL4_MessageInfo_t monitor_call_profile_report(microkit_channel ch, uint64_t value);
