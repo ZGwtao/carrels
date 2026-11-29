@@ -26,7 +26,7 @@
 [submodule "dep/libvmm"]
 	path = dep/libvmm
 	url = https://github.com/ZGwtao/libvmm.git
-	branch = virtio-vsock
+	branch = carrels-dev
 [submodule "dep/lionsos"]
 	path = dep/lionsos
 	url = https://github.com/au-ts/lionsos.git
