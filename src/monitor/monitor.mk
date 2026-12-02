@@ -4,6 +4,8 @@
 
 PC_MONITOR_OBJS := \
 	$(PC_FS_HELPERS_OBJ) \
+	pc/monitor/memset.o \
+	pc/monitor/sddf_printf.o \
 	pc/monitor/entry.o \
 	pc/monitor/mcall.o \
 	pc/monitor/fault/fault.o \
@@ -22,6 +24,12 @@ PC_MONITOR_OBJS := \
 	pc/monitor/service/service_planner.o \
 	pc/monitor/service/service_registry.o \
 	pc/util/pico_vfs.o
+
+$(PC_MONITOR_OBJS): CFLAGS += $(PC_MONITOR_CFLAGS)
+
+pc/monitor/sddf_printf.o: $(SDDF)/util/printf.c
+	@mkdir -p $(dir $@)
+	$(CC) -c $(CFLAGS) $< -o $@
 
 vpath monitor/%.c $(PC_SRC_DIR)/src
 vpath monitor/service/%.c $(PC_SRC_DIR)/src
