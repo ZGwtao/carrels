@@ -180,6 +180,7 @@ static inline void ca_monitor_init_protocon_states(uint64_t pc_num)
         protocon_states[i].pc_id = i;
         // If topology is unset, assume the monitor works on the only core (id=0)
         protocon_states[i].core_id = topology_valid ? monitor_topology.core_ids[i] : 0;
+        protocon_states[i].requester_channel = PC_MONITOR_REQUESTER_CHANNEL_DEFAULT;
         protocon_states[i].last_exit_reason = PC_EXIT_NONE;
         protocon_state_memzero_services(i);
         protocon_state_memzero_context(i);

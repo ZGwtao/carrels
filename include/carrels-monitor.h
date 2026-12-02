@@ -92,6 +92,7 @@ extern ca_monitor_bootinfo_t ca_bootinfo;
 typedef struct pc_state {
     uint32_t pc_id;
     uint8_t core_id;
+    microkit_channel requester_channel;
     struct {
         trustedlo_ctxt_t context;
     } resource_alloc_state;
@@ -187,7 +188,7 @@ static inline void protocon_state_memzero_symb_header(uint32_t pc_id)
         protocon_state_set_lifecycle_state(C, PROTOCON_PASSIVE);                                   \
     } while (0);
 
-#define PC_MONITOR_ORCHESTRATOR_CHANNEL (15)
+#define PC_MONITOR_REQUESTER_CHANNEL_DEFAULT (15)
 #define PC_MONITOR_PROTOCON_BASE_CHANNEL (24)
 
 #ifndef PC_CHILD_PER_MONITOR_MAX_NUM
@@ -196,9 +197,23 @@ static inline void protocon_state_memzero_symb_header(uint32_t pc_id)
 
 #define INVALID_PC_ID (0xffc)
 
-static inline void monitor_main_notify_orchestrator()
+static inline void protocon_state_set_requester_channel(uint32_t pc_id, microkit_channel channel)
 {
-    microkit_notify(PC_MONITOR_ORCHESTRATOR_CHANNEL);
+    if (pc_id < ca_bootinfo.num_pc && channel < MICROKIT_MAX_CHANNELS) {
+        protocon_states[pc_id].requester_channel = channel;
+    }
+}
+
+static inline void monitor_main_notify_protocon_requester(microkit_channel pc_id)
+{
+    microkit_channel channel = PC_MONITOR_REQUESTER_CHANNEL_DEFAULT;
+
+    if (pc_id < ca_bootinfo.num_pc &&
+        protocon_states[pc_id].requester_channel < MICROKIT_MAX_CHANNELS) {
+        channel = protocon_states[pc_id].requester_channel;
+    }
+
+    microkit_notify(channel);
 }
 
 static inline microkit_channel monitor_get_pcid_from_ch(microkit_channel ch)

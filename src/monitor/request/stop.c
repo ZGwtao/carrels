@@ -48,6 +48,6 @@ seL4_MessageInfo_t monitor_call_restore_protocon(microkit_channel ch)
         monitor_main_load_trustedlo(cid);
         monitor_profile_complete_reclaim((unsigned int)cid);
     }
-    monitor_main_notify_orchestrator();
+    monitor_main_notify_protocon_requester(cid);
     return microkit_msginfo_new(MON_NO_ERROR, 0);
 }

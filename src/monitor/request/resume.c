@@ -25,6 +25,6 @@ seL4_MessageInfo_t monitor_call_resume_protocon(microkit_channel ch)
             SET_PROTOCON_AS_INSTANTIATED(cid)
         }
     }
-    monitor_main_notify_orchestrator();
+    monitor_main_notify_protocon_requester(target_pd_id);
     return microkit_msginfo_new(MON_NO_ERROR, 0);
 }

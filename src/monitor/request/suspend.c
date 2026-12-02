@@ -25,6 +25,6 @@ seL4_MessageInfo_t monitor_call_suspend_protocon(microkit_channel ch)
             microkit_pd_stop(target_pd_id);
         }
     }
-    monitor_main_notify_orchestrator();
+    monitor_main_notify_protocon_requester(target_pd_id);
     return microkit_msginfo_new(MON_NO_ERROR, 0);
 }
