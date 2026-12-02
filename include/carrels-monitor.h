@@ -221,6 +221,11 @@ void service_registry_create(const svc_t *svcdb_list, pc_state_t *protocon_state
 void service_planner_select_protocon(const protocon_svc_req_t *req,
                                      deploy_plan_t *plan,
                                      const pc_state_t *protocon_states);
+void service_planner_select_protocon_on_core(const protocon_svc_req_t *req,
+                                             deploy_plan_t *plan,
+                                             const pc_state_t *protocon_states,
+                                             uint8_t preferred_core);
+
 void service_planner_select_protocon_by_id(const protocon_svc_req_t *req,
                                            deploy_plan_t *plan,
                                            const pc_state_t *protocon_states,
