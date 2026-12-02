@@ -52,6 +52,7 @@ enum {
     PROTOCON_PASSIVE,
     PROTOCON_SUSPENDED,
     PROTOCON_RESERVED,
+    PROTOCON_RECLAIMABLE,
 };
 _Static_assert(sizeof(protocon_lifecycle_state_t) == sizeof(uint8_t),
                "protocon_lifecycle_state_t must be uint8_t");
@@ -63,6 +64,7 @@ typedef struct {
     const protocon_svc_req_t *req;
     const svc_service_t *service_sources[16];
     uintptr_t base_serialised_service;
+    bool requires_reclaim;
 } deploy_plan_t;
 
 static inline void deploy_plan_memzero_services(deploy_plan_t *p)
@@ -78,6 +80,7 @@ static inline void deploy_plan_reset(deploy_plan_t *p)
     p->req = NULL;
     deploy_plan_memzero_services(p);
     p->base_serialised_service = 0x0;
+    p->requires_reclaim = false;
 }
 
 extern dlg_header_t dlg;
@@ -186,6 +189,11 @@ static inline void protocon_state_memzero_symb_header(uint32_t pc_id)
 #define SET_PROTOCON_AS_AVAILABLE(C)                                                               \
     do {                                                                                           \
         protocon_state_set_lifecycle_state(C, PROTOCON_PASSIVE);                                   \
+    } while (0);
+
+#define SET_PROTOCON_AS_RECLAIMABLE(C)                                                             \
+    do {                                                                                           \
+        protocon_state_set_lifecycle_state(C, PROTOCON_RECLAIMABLE);                               \
     } while (0);
 
 #define INVALID_PC_ID (0xffc)

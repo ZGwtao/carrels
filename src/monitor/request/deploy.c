@@ -40,7 +40,11 @@ static void monitor_deploy_result_complete(monitor_deploy_context_t *context,
 static void release_batch_reservations(deploy_plan_t plans[], uint32_t count)
 {
     for (uint32_t i = 0; i < count; i++) {
-        SET_PROTOCON_AS_AVAILABLE(plans[i].pc_id)
+        if (plans[i].requires_reclaim) {
+            SET_PROTOCON_AS_RECLAIMABLE(plans[i].pc_id)
+        } else {
+            SET_PROTOCON_AS_AVAILABLE(plans[i].pc_id)
+        }
     }
 }
 
@@ -73,10 +77,24 @@ static pc_monitor_error execute_batch_deployment(monitor_deploy_context_t *conte
                                                  deploy_plan_t plans[],
                                                  uint32_t count)
 {
-    for (uint32_t i = 0; i < count; i++) {
-        uint32_t pc_id = plans[i].pc_id;
+    seL4_MessageInfo_t reclaim;
+    uint64_t started_at;
+    uint32_t pc_id;
 
-        uint64_t started_at = monitor_profile_counter();
+    for (uint32_t i = 0; i < count; i++) {
+        pc_id = plans[i].pc_id;
+
+        if (plans[i].requires_reclaim) {
+            monitor_reclaim_protocon_prepare(pc_id);
+            reclaim = monitor_reclaim_protocon_restore(pc_id);
+
+            if (microkit_msginfo_get_label(reclaim) != MON_NO_ERROR) {
+                release_batch_reservations(&plans[i + 1], count - i - 1);
+                return MON_FAIL_TO_DEPLOY;
+            }
+        }
+
+        started_at = monitor_profile_counter();
 
         protocon_state_set_requester_channel(pc_id, context->request.requester_channel);
         monitor_profile_begin_deploy(pc_id, started_at);
@@ -519,6 +537,7 @@ seL4_MessageInfo_t monitor_call_deploy_to_protocon(microkit_channel ch,
                                                    seL4_Word peer_mask,
                                                    seL4_Word peers_all)
 {
+    protocon_lifecycle_state_t lifecycle;
     monitor_deploy_context_t *context = NULL;
     seL4_Word valid_mask;
     pc_monitor_error err;
@@ -527,9 +546,12 @@ seL4_MessageInfo_t monitor_call_deploy_to_protocon(microkit_channel ch,
         return microkit_msginfo_new(MON_INVALID_PC_ID, 0);
     }
 
-    if (!protocon_state_check_lifecycle_state(pc_id, PROTOCON_PASSIVE)) {
+    lifecycle = protocon_states[pc_id].life_cycle_state;
+
+    if (lifecycle != PROTOCON_PASSIVE && lifecycle != PROTOCON_RECLAIMABLE) {
         return microkit_msginfo_new(MON_PC_UNAVAILABLE, 0);
     }
+
     if (peers_all > 1) {
         return microkit_msginfo_new(MON_INVALID_PEER_SET, 0);
     }
@@ -573,6 +595,8 @@ seL4_MessageInfo_t monitor_call_deploy_result(microkit_channel ch)
 
 static pc_monitor_error protocon_deploy_to_protocon(payload_info_t *info, uint32_t pc_id)
 {
+    seL4_MessageInfo_t reclaim;
+    uint64_t started_at;
     deploy_plan_t plan = {0};
     protocon_svc_req_t req = {0};
 
@@ -586,7 +610,15 @@ static pc_monitor_error protocon_deploy_to_protocon(payload_info_t *info, uint32
         return err;
     }
 
-    uint64_t started_at = monitor_profile_counter();
+    if (plan.requires_reclaim) {
+        reclaim = monitor_reclaim_protocon(pc_id);
+
+        if (microkit_msginfo_get_label(reclaim) != MON_NO_ERROR) {
+            return MON_FAIL_TO_DEPLOY;
+        }
+    }
+
+    started_at = monitor_profile_counter();
     monitor_profile_begin_deploy(pc_id, started_at);
     monitor_profile_record(pc_id, PC_PROFILE_DEPLOY_PARSE_PLAN, started_at);
 

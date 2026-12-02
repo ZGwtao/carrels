@@ -120,11 +120,5 @@ void notified(microkit_channel ch)
 
 seL4_Bool fault(microkit_child child, microkit_msginfo msginfo, microkit_msginfo *reply_msginfo)
 {
-    monitor_main_handle_fault(child, msginfo);
-
-    /* The child has been stopped explicitly and must not be resumed by a
-     * reply to the fault. */
-    (void)reply_msginfo;
-
-    return seL4_False;
+    return monitor_main_handle_fault(child, msginfo, reply_msginfo);
 }

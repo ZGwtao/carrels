@@ -14,3 +14,16 @@ seL4_MessageInfo_t monitor_call_restore_protocon(microkit_channel ch);
 
 seL4_MessageInfo_t monitor_call_stop_and_restore_protocon(microkit_channel ch,
                                                           pc_exit_reason_t reason);
+
+seL4_MessageInfo_t monitor_call_mark_protocon_reclaimable(microkit_channel ch,
+                                                          pc_exit_reason_t reason);
+
+void monitor_mark_protocon_reclaimable(uint32_t pc_id, pc_exit_reason_t reason);
+
+seL4_MessageInfo_t monitor_reclaim_faulted_protocon(uint32_t pc_id);
+
+void monitor_reclaim_protocon_prepare(microkit_channel pc_id);
+
+seL4_MessageInfo_t monitor_reclaim_protocon_restore(microkit_channel pc_id);
+
+seL4_MessageInfo_t monitor_reclaim_protocon(microkit_channel pc_id);

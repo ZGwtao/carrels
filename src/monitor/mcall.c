@@ -55,9 +55,8 @@ seL4_MessageInfo_t monitor_main_handle_pccall(microkit_channel ch)
         ret = monitor_call_backup_protocon_loading_context(ch);
         break;
     case PC_MONITOR_CALL_TERMINATE:
-        TSLDR_DBG_PRINT(PROGNAME "Exit and uninstantiate a dynamic PD\n");
-        ret = monitor_call_stop_and_restore_protocon(ch - PC_MONITOR_PROTOCON_BASE_CHANNEL,
-                                                      PC_EXIT_TERMINATED);
+        TSLDR_DBG_PRINT(PROGNAME "Mark a dynamic PD for lazy reclamation\n");
+        ret = monitor_call_mark_protocon_reclaimable(ch, PC_EXIT_TERMINATED);
         break;
     case PC_MONITOR_CALL_PROFILE_REPORT:
         ret = monitor_call_profile_report(ch, microkit_mr_get(1));

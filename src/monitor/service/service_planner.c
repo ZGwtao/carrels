@@ -51,7 +51,9 @@ static bool service_planner_select_matching_protocon(const protocon_svc_req_t *r
                                                       int preferred_core)
 {
     for (int pc_id = 0; pc_id < PC_CHILD_PER_MONITOR_MAX_NUM; ++pc_id) {
-        if (!protocon_state_check_lifecycle_state(pc_id, PROTOCON_PASSIVE)) {
+        protocon_lifecycle_state_t lifecycle = protocon_states[pc_id].life_cycle_state;
+
+        if (lifecycle != PROTOCON_PASSIVE && lifecycle != PROTOCON_RECLAIMABLE) {
             continue;
         }
 
@@ -67,10 +69,32 @@ static bool service_planner_select_matching_protocon(const protocon_svc_req_t *r
         }
 
         plan->pc_id = pc_id;
+        plan->requires_reclaim = lifecycle == PROTOCON_RECLAIMABLE;
         return true;
     }
 
     return false;
+}
+
+static bool service_planner_can_select_by_id(const protocon_svc_req_t *req,
+                                             const pc_state_t *protocon_states,
+                                             uint32_t pc_id)
+{
+    protocon_lifecycle_state_t lifecycle;
+
+    if (pc_id >= PC_CHILD_PER_MONITOR_MAX_NUM) {
+        return false;
+    }
+
+    lifecycle = protocon_states[pc_id].life_cycle_state;
+
+    if (lifecycle != PROTOCON_PASSIVE && lifecycle != PROTOCON_RECLAIMABLE) {
+        return false;
+    }
+
+    return service_planner_can_satisfy_request(
+        req,
+        protocon_states[pc_id].resource_quota.avail_service_per_type);
 }
 
 void service_planner_select_protocon_on_core(const protocon_svc_req_t *req,
@@ -78,16 +102,20 @@ void service_planner_select_protocon_on_core(const protocon_svc_req_t *req,
                                              const pc_state_t *protocon_states,
                                              uint8_t preferred_core)
 {
+    bool selected;
+    int core;
+
     deploy_plan_reset(plan);
 
-    int core = preferred_core == UINT8_MAX ? -1 : (int)preferred_core;
+    core = preferred_core == UINT8_MAX ? -1 : (int)preferred_core;
 
-    /* Prefer a requester-local Protocon, but retain the existing global-pool
-     * behaviour when that core has no suitable capacity. */
-    bool selected = service_planner_select_matching_protocon(req,
-                                                              plan,
-                                                              protocon_states,
-                                                              core);
+    /* Prefer a requester-local Protocon to avoid unnecessary passive-server
+     * migration between the requester and its newly started payload. Fall
+     * back to the global pool when the local core has no suitable capacity. */
+    selected = service_planner_select_matching_protocon(req,
+                                                        plan,
+                                                        protocon_states,
+                                                        core);
     if (!selected && core >= 0) {
         selected = service_planner_select_matching_protocon(req,
                                                             plan,
@@ -99,6 +127,7 @@ void service_planner_select_protocon_on_core(const protocon_svc_req_t *req,
         TSLDR_DBG_PRINT(PROGNAME "No PC has sufficient services for the payload\n");
         return;
     }
+
     plan->req = req;
     plan->base_serialised_service =
         monitor_vm_region_base(&monitor_vm_layout.txlo_xrt_req, plan->pc_id);
@@ -118,16 +147,17 @@ void service_planner_select_protocon_by_id(const protocon_svc_req_t *req,
                                            const pc_state_t *protocon_states,
                                            uint32_t pc_id)
 {
+    protocon_lifecycle_state_t lifecycle;
+
     deploy_plan_reset(plan);
 
-    if (pc_id >= PC_CHILD_PER_MONITOR_MAX_NUM ||
-        !protocon_state_check_lifecycle_state(pc_id, PROTOCON_PASSIVE) ||
-        !service_planner_can_satisfy_request(
-            req, protocon_states[pc_id].resource_quota.avail_service_per_type)) {
+    if (!service_planner_can_select_by_id(req, protocon_states, pc_id)) {
         return;
     }
 
+    lifecycle = protocon_states[pc_id].life_cycle_state;
     plan->pc_id = pc_id;
+    plan->requires_reclaim = lifecycle == PROTOCON_RECLAIMABLE;
     plan->req = req;
     plan->base_serialised_service =
         monitor_vm_region_base(&monitor_vm_layout.txlo_xrt_req, plan->pc_id);

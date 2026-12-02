@@ -30,6 +30,9 @@ static inline void monitor_main_list_protocon_states(uint32_t num_protocons)
         case PROTOCON_RESERVED:
             sddf_printf("reserved");
             break;
+        case PROTOCON_RECLAIMABLE:
+            sddf_printf("reclaimable");
+            break;
         default:
             sddf_printf("unknown: %d", state);
         };
