@@ -15,6 +15,7 @@
 #include <sddf/network/vswitch.h>
 #include <carrels-monitor.h>
 #include <monitor/config/requester_config.h>
+#include <monitor/topology.h>
 #include <libmicrokitco.h>
 
 __attribute__((__section__(".serial_client_config"))) serial_client_config_t serial_config;
@@ -43,6 +44,8 @@ static void blocking_wait(microkit_channel ch)
 
 ca_monitor_bootinfo_t ca_bootinfo;
 pc_state_t protocon_states[PC_CHILD_PER_MONITOR_MAX_NUM];
+
+__attribute__((section(".monitor_topology"))) monitor_topology_config_t monitor_topology;
 
 uintptr_t __carrels_payload_start;
 size_t __carrels_payload_capacity;

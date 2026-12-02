@@ -91,6 +91,7 @@ extern ca_monitor_bootinfo_t ca_bootinfo;
 
 typedef struct pc_state {
     uint32_t pc_id;
+    uint8_t core_id;
     struct {
         trustedlo_ctxt_t context;
     } resource_alloc_state;

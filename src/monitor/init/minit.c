@@ -8,6 +8,7 @@
 #include <libmicrokitco.h>
 #include <assert.h>
 #include <sddf/util/printf.h>
+#include <monitor/topology.h>
 
 dlg_header_t dlg;
 svc_t svc;
@@ -169,8 +170,16 @@ static inline void ca_monitor_init_get_pcnum(uint32_t delegator_cnt, ca_monitor_
 
 static inline void ca_monitor_init_protocon_states(uint64_t pc_num)
 {
+    bool topology_valid = monitor_topology_valid((uint32_t)pc_num);
+
+    if (monitor_topology.magic != 0 && !topology_valid) {
+        TSLDR_DBG_PRINT(PROGNAME "Ignoring invalid Protocon core topology\n");
+    }
+
     for (uint64_t i = 0; i < pc_num; ++i) {
         protocon_states[i].pc_id = i;
+        // If topology is unset, assume the monitor works on the only core (id=0)
+        protocon_states[i].core_id = topology_valid ? monitor_topology.core_ids[i] : 0;
         protocon_states[i].last_exit_reason = PC_EXIT_NONE;
         protocon_state_memzero_services(i);
         protocon_state_memzero_context(i);
