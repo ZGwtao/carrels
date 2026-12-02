@@ -6,5 +6,8 @@
  */
 
 #include <monitor/config/pc_config.h>
+#include <monitor/config/requester_config.h>
 
-#define LIBMICROKITCO_MAX_COTHREADS 3
+#ifndef LIBMICROKITCO_MAX_COTHREADS
+#define LIBMICROKITCO_MAX_COTHREADS PC_THREAD_NUM
+#endif

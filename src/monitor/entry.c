@@ -14,6 +14,7 @@
 #include <sddf/network/util.h>
 #include <sddf/network/vswitch.h>
 #include <carrels-monitor.h>
+#include <monitor/config/requester_config.h>
 #include <libmicrokitco.h>
 
 __attribute__((__section__(".serial_client_config"))) serial_client_config_t serial_config;
@@ -33,10 +34,8 @@ net_queue_handle_t net_rx_queue;
 net_queue_handle_t net_tx_queue;
 
 #define MKCO_STACK_SIZE (0x10000)
-// these are the craziest thing for microkit cothreads
 co_control_t co_controller_mem;
-static char monitor_costack1[0x10000];
-static char monitor_costack2[0x10000];
+static char monitor_costacks[MONITOR_MAX_REQUESTERS][MKCO_STACK_SIZE];
 static void blocking_wait(microkit_channel ch)
 {
     microkit_cothread_wait_on_channel(ch);
@@ -85,10 +84,12 @@ void init(void)
                    net_config.tx.num_buffers);
     net_buffers_init(&net_tx_queue, 0);
 
-    memset((char *)monitor_costack1, 0, MKCO_STACK_SIZE);
-    memset((char *)monitor_costack2, 0, MKCO_STACK_SIZE);
+    stack_ptrs_arg_array_t costacks;
 
-    stack_ptrs_arg_array_t costacks = {(uintptr_t)monitor_costack1, (uintptr_t)monitor_costack2};
+    for (size_t i = 0; i < MONITOR_MAX_REQUESTERS; i++) {
+        memset(monitor_costacks[i], 0, MKCO_STACK_SIZE);
+        costacks[i] = (uintptr_t)monitor_costacks[i];
+    }
     microkit_cothread_init(&co_controller_mem, MKCO_STACK_SIZE, costacks);
 
     ca_monitor_init_system(&ca_bootinfo);

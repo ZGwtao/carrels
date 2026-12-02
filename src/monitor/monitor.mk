@@ -47,5 +47,5 @@ payloads.o: protocon.elf trampoline.elf
 
 monitor.elf: LDFLAGS += -L$(BOARD_DIR)/lib
 monitor.elf: $(PC_MONITOR_OBJS) pc/$(PC_LIBTRUSTEDLO_OBJ) \
-		$(PC_LIBMICROKITCO_OBJ) libsddf_util.a payloads.o
+			 $(PC_LIBMICROKITCO_MONITOR_OBJ) libsddf_util.a payloads.o
 	$(LD) $(LDFLAGS) $^ $(LIBS) -o $@
