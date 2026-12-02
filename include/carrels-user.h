@@ -23,6 +23,12 @@
 #define PC_MONITOR_CALL_PROFILE (24)
 #define PC_MONITOR_CALL_QUERY_EXIT_REASON (25)
 #define PC_MONITOR_CALL_PROFILE_REPORT (26)
+#define PC_MONITOR_CALL_QUERY_STATUS (27)
+
+typedef enum {
+    PC_MONITOR_STATUS_BOOTING,
+    PC_MONITOR_STATUS_READY,
+} pc_monitor_status_t;
 
 /* Describes why a Protocon's most recent active lifecycle ended. NONE is set
  * before a new payload starts and remains set until that lifecycle exits. */

@@ -6,6 +6,7 @@
 
 #include <carrels-monitor.h>
 #include <libtrustedlo.h>
+#include <monitor/init/boot.h>
 
 seL4_MessageInfo_t monitor_main_handle_pccall(microkit_channel ch)
 {
@@ -61,6 +62,18 @@ seL4_MessageInfo_t monitor_main_handle_pccall(microkit_channel ch)
     case PC_MONITOR_CALL_PROFILE_REPORT:
         ret = monitor_call_profile_report(ch, microkit_mr_get(1));
         break;
+    case PC_MONITOR_CALL_QUERY_STATUS: {
+        pc_monitor_status_t status;
+
+        status = PC_MONITOR_STATUS_BOOTING;
+        if (monitor_boot_is_complete()) {
+            status = PC_MONITOR_STATUS_READY;
+        }
+
+        microkit_mr_set(0, status);
+        ret = microkit_msginfo_new(MON_NO_ERROR, 1);
+        break;
+    }
     case PC_MONITOR_CALL_SUSPEND: {
         seL4_Word target_pd_id = seL4_GetMR(1);
         TSLDR_DBG_PRINT(PROGNAME "Suspend dynamic PD with ID: %d\n", target_pd_id);

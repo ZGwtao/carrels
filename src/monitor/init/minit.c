@@ -228,6 +228,8 @@ static void ca_monitor_boot_phase_third(void)
     ca_monitor_init_protocon_states(bootinfo->num_pc);
     monitor_acl_initialise(bootinfo->num_pc);
     TSLDR_DBG_PRINT(PROGNAME "Boot phase third: %lu protocons ready\n", bootinfo->num_pc);
+
+    monitor_boot_mark_complete();
 }
 
 static void ca_monitor_boot(void)

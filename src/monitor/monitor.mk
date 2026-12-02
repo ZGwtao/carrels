@@ -17,6 +17,7 @@ PC_MONITOR_OBJS := \
 	pc/monitor/request/stop.o \
 	pc/monitor/request/support.o \
 	pc/monitor/request/suspend.o \
+	pc/monitor/init/boot.o \
 	pc/monitor/init/minit.o \
 	pc/monitor/service/service_installer.o \
 	pc/monitor/service/service_cache.o \
