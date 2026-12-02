@@ -35,7 +35,7 @@ seL4_MessageInfo_t monitor_call_stop_and_restore_protocon(microkit_channel ch,
                                  (unsigned int)target_pd_id,
                                  PC_PROFILE_RECLAIM_PD_STOP);
 
-    return monitor_call_restore_protocon(target_pd_id + PC_MONITOR_PROTOCON_BASE_CHANNEL);
+    return monitor_call_restore_protocon(target_pd_id + PROTOCON_CHANNEL_BASE);
 }
 
 seL4_MessageInfo_t monitor_call_restore_protocon(microkit_channel ch)

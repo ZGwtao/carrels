@@ -3,6 +3,9 @@
 #
 # SPDX-License-Identifier: BSD-2-Clause
 
+import struct
+from pathlib import Path
+
 from sdfgen import SystemDescription as SDF
 from vspace import VSpace
 
@@ -10,6 +13,20 @@ PD = SDF.ProtectionDomain
 MR = SDF.MemoryRegion
 MAP = SDF.Map
 CHN = SDF.Channel
+
+MAX_REQUESTERS = 4
+REQUESTER_CONFIG_MAGIC = 0x43505251
+REQUESTER_PAYLOAD_BASE = 0x07000000
+REQUESTER_PAYLOAD_CAPACITY = 0x00800000
+REQUESTER_REGION_STRIDE = 0x01800000
+MONITOR_TXLO_BASE = 0x06000000
+MONITOR_TRAMPOLINE_BASE = 0x06800000
+REQUESTER_TXLO_BASE = 0x04000000
+REQUESTER_TRAMPOLINE_BASE = 0x06000000
+REQUESTER_APPLICATION_BASE = 0x0B000000
+REQUESTER_PPC_CHANNEL_BASE = 23
+REQUESTER_NOTIFY_CHANNEL_BASE = 15
+
 
 class CarrelsContainerEngine:
     def __init__(
@@ -36,6 +53,7 @@ class CarrelsContainerEngine:
         self.uk_heap_size = uk_heap_size
         self._free_cids: set[int] = set(range(cid_limit))
         self._client_cids: dict[PD, int] = {}
+        self._requester_payloads: list[tuple[int, int]] = []
 
     def allocate_cid(self, client: PD) -> int:
         if not self._free_cids:
@@ -167,29 +185,93 @@ class CarrelsContainerEngine:
 
         return cid
 
-    def connect_orchestrator(self):
-        prefix = f"{self.engine.name}/{self.orchestrator.name}/"
+    def connect_orchestrator(self, requester_index: int = 0,
+                             orchestrator: PD | None = None,
+                             application_mr: MR | None = None):
+        requester: PD
+        prefix: str
+        monitor_offset: int
+        payload_start: int
+        payload_capacity: int
+        txlo_start: int
+        trampoline_start: int
+        image_txlo: MR
+        image_trampoline: MR
+        image_application: MR
+        ppc_channel: int
+        completion_channel: int
+
+        if requester_index != len(self._requester_payloads):
+            raise ValueError("Monitor requesters must be connected in index order")
+
+        if requester_index >= MAX_REQUESTERS:
+            raise ValueError(f"Only {MAX_REQUESTERS} Monitor requesters are supported")
+
+        requester = self.orchestrator if orchestrator is None else orchestrator
+        prefix = f"{self.engine.name}/{requester.name}/"
+        monitor_offset = requester_index * REQUESTER_REGION_STRIDE
+        payload_start = REQUESTER_PAYLOAD_BASE + monitor_offset
+        txlo_start = MONITOR_TXLO_BASE + monitor_offset
+        trampoline_start = MONITOR_TRAMPOLINE_BASE + monitor_offset
 
         image_txlo = MR(self.sdf, prefix + "txlo", 0x800000)
         image_trampoline = MR(self.sdf, prefix + "trampoline", 0x800000)
-        image_application = MR(self.sdf, prefix + "application", 0x800000)
+        image_application = application_mr
+
+        if image_application is None:
+            image_application = MR(self.sdf, prefix + "application",
+                                   REQUESTER_PAYLOAD_CAPACITY)
+            self.sdf.add_mr(image_application)
+
+        payload_capacity = image_application.size
 
         self.sdf.add_mr(image_txlo)
         self.sdf.add_mr(image_trampoline)
-        self.sdf.add_mr(image_application)
 
-        self.engine.add_map(self.create_map_cached_data(image_txlo, 0x6000000))
-        self.engine.add_map(self.create_map_cached_data(image_trampoline, 0x6800000))
+        self.engine.add_map(self.create_map_cached_data(image_txlo,
+                                                        txlo_start))
+        self.engine.add_map(self.create_map_cached_data(image_trampoline,
+                                                        trampoline_start))
         self.engine.add_map(self.create_map_cached_data(
             image_application,
-            0x7000000,
-            setvar_vaddr="__carrels_payload_start",
-            setvar_size="__carrels_payload_capacity",
+            payload_start,
         ))
 
-        self.orchestrator.add_map(self.create_map_cached_data(image_txlo, 0x4000000))
-        self.orchestrator.add_map(self.create_map_cached_data(image_trampoline, 0x6000000))
-        self.orchestrator.add_map(self.create_map_cached_data(image_application, 0xB000000))
+        requester.add_map(self.create_map_cached_data(image_txlo,
+                                                      REQUESTER_TXLO_BASE))
+        requester.add_map(self.create_map_cached_data(
+            image_trampoline,
+            REQUESTER_TRAMPOLINE_BASE,
+        ))
+        requester.add_map(self.create_map_cached_data(
+            image_application,
+            REQUESTER_APPLICATION_BASE,
+        ))
 
-        self.sdf.add_channel(CHN(a=self.engine, b=self.orchestrator, a_id=23, b_id=1, pp_b=True))
-        self.sdf.add_channel(CHN(a=self.engine, b=self.orchestrator, a_id=15, b_id=30))
+        ppc_channel = REQUESTER_PPC_CHANNEL_BASE - requester_index
+        completion_channel = REQUESTER_NOTIFY_CHANNEL_BASE - requester_index
+        self.sdf.add_channel(CHN(a=self.engine, b=requester,
+                                 a_id=ppc_channel, b_id=1, pp_b=True))
+        self.sdf.add_channel(CHN(a=self.engine, b=requester,
+                                 a_id=completion_channel, b_id=30))
+
+        self._requester_payloads.append((payload_start, payload_capacity))
+
+    def serialise_requester_config(self, output_dir: str) -> Path:
+        values: list[int]
+        output: Path
+        data: bytes
+        unused_requesters: int
+
+        values = []
+        for payload_start, payload_capacity in self._requester_payloads:
+            values.extend((payload_start, payload_capacity))
+
+        unused_requesters = MAX_REQUESTERS - len(self._requester_payloads)
+        values.extend((0, 0) * unused_requesters)
+        data = struct.pack("<II8Q", REQUESTER_CONFIG_MAGIC,
+                           len(self._requester_payloads), *values)
+        output = Path(output_dir, f"{self.engine.name}_requesters.data")
+        output.write_bytes(data)
+
+        return output

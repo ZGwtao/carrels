@@ -8,34 +8,33 @@
 #include <carrels-monitor.h>
 #include <libmicrokitco.h>
 
-uint32_t req_pc_num = 0;
-bool deploy_request_active = false;
-monitor_deploy_request_t deploy_request;
-monitor_deploy_result_t deploy_result;
+monitor_deploy_context_t deploy_contexts[MONITOR_MAX_REQUESTERS];
+static microkit_cothread_ref_t deploy_workers[MONITOR_MAX_REQUESTERS];
 
 static pc_monitor_error protocon_deploy_to_protocon(payload_info_t *info, uint32_t pc_id);
 static pc_monitor_error protocon_deploy_execute(payload_info_t *info, deploy_plan_t *plan);
 static inline pc_monitor_error protocon_deploy_plan_check(deploy_plan_t *plan);
 
-static void monitor_deploy_result_begin(uint32_t requested_count)
+static void monitor_deploy_result_begin(monitor_deploy_context_t *context, uint32_t requested_count)
 {
-    deploy_result = (monitor_deploy_result_t){
+    context->result = (monitor_deploy_result_t){
         .response.requested_count = requested_count,
         .error = MON_DEPLOY_IN_PROGRESS,
         .ready = false,
     };
 }
 
-static void monitor_deploy_result_record(uint32_t pc_id)
+static void monitor_deploy_result_record(monitor_deploy_context_t *context, uint32_t pc_id)
 {
-    deploy_result.response.deployed_count++;
-    deploy_result.response.protocon_mask |= (uint32_t)1U << pc_id;
+    context->result.response.deployed_count++;
+    context->result.response.protocon_mask |= (uint32_t)1U << pc_id;
 }
 
-static void monitor_deploy_result_complete(pc_monitor_error error)
+static void monitor_deploy_result_complete(monitor_deploy_context_t *context,
+                                           pc_monitor_error error)
 {
-    deploy_result.error = error;
-    deploy_result.ready = true;
+    context->result.error = error;
+    context->result.ready = true;
 }
 
 static void release_batch_reservations(deploy_plan_t plans[], uint32_t count)
@@ -46,11 +45,15 @@ static void release_batch_reservations(deploy_plan_t plans[], uint32_t count)
 }
 
 static pc_monitor_error plan_batch_deployment(const protocon_svc_req_t *request,
-                                               deploy_plan_t plans[],
-                                               uint32_t count)
+                                              deploy_plan_t plans[],
+                                              uint32_t count,
+                                              uint8_t preferred_core)
 {
     for (uint32_t i = 0; i < count; i++) {
-        service_planner_select_protocon(request, &plans[i], protocon_states);
+        service_planner_select_protocon_on_core(request,
+                                                &plans[i],
+                                                protocon_states,
+                                                preferred_core);
         pc_monitor_error error = protocon_deploy_plan_check(&plans[i]);
         if (error != MON_NO_ERROR) {
             release_batch_reservations(plans, i);
@@ -65,14 +68,17 @@ static pc_monitor_error plan_batch_deployment(const protocon_svc_req_t *request,
     return MON_NO_ERROR;
 }
 
-static pc_monitor_error execute_batch_deployment(payload_info_t *payload,
-                                                  deploy_plan_t plans[],
-                                                  uint32_t count)
+static pc_monitor_error execute_batch_deployment(monitor_deploy_context_t *context,
+                                                 payload_info_t *payload,
+                                                 deploy_plan_t plans[],
+                                                 uint32_t count)
 {
     for (uint32_t i = 0; i < count; i++) {
         uint32_t pc_id = plans[i].pc_id;
+
         uint64_t started_at = monitor_profile_counter();
 
+        protocon_state_set_requester_channel(pc_id, context->request.requester_channel);
         monitor_profile_begin_deploy(pc_id, started_at);
         monitor_profile_record(pc_id, PC_PROFILE_DEPLOY_PARSE_PLAN, started_at);
 
@@ -83,42 +89,106 @@ static pc_monitor_error execute_batch_deployment(payload_info_t *payload,
             return error;
         }
 
-        monitor_deploy_result_record(pc_id);
+        monitor_deploy_result_record(context, pc_id);
     }
 
     return MON_NO_ERROR;
 }
 
-static inline pc_monitor_error monitor_reset_deploy_request(seL4_Word num_req_pc)
+static inline int monitor_requester_index(microkit_channel ch)
 {
-    if (deploy_request_active) {
-        TSLDR_DBG_PRINT(PROGNAME "Rejected deploy request: another deployment is still active\n");
+    if (ch > REQUESTER_PPC_CHANNEL_BASE ||
+        ch <= REQUESTER_PPC_CHANNEL_BASE - MONITOR_MAX_REQUESTERS) {
+        return -1;
+    }
+
+    return REQUESTER_PPC_CHANNEL_BASE - (int)ch;
+}
+
+static bool monitor_requester_config_valid(int requester)
+{
+    return monitor_requester_config.magic == REQUESTER_CONFIG_MAGIC &&
+           monitor_requester_config.count <= MONITOR_MAX_REQUESTERS &&
+           requester < (int)monitor_requester_config.count;
+}
+
+static inline bool
+monitor_requester_payload(int requester, uintptr_t *payload_start, size_t *payload_capacity)
+{
+    const monitor_requester_payload_t *payload;
+    bool config_valid;
+
+    if (requester < 0 || requester >= MONITOR_MAX_REQUESTERS) {
+        return false;
+    }
+
+    config_valid = monitor_requester_config_valid(requester);
+
+    if (config_valid) {
+        payload = &monitor_requester_config.requesters[requester];
+        *payload_start = (uintptr_t)payload->payload_start;
+        *payload_capacity = (size_t)payload->payload_capacity;
+    } else if (requester == 0) {
+        *payload_start = __carrels_payload_start;
+        *payload_capacity = __carrels_payload_capacity;
+    } else {
+        return false;
+    }
+
+    return *payload_start != 0 && *payload_capacity != 0;
+}
+
+static inline monitor_deploy_context_t *monitor_deploy_context(microkit_channel ch)
+{
+    int requester = monitor_requester_index(ch);
+
+    if (requester < 0 || requester >= MONITOR_MAX_REQUESTERS) {
+        return NULL;
+    }
+
+    return &deploy_contexts[requester];
+}
+
+static pc_monitor_error monitor_deploy_request_begin(microkit_channel ch,
+                                                     uint32_t requested_count,
+                                                     monitor_deploy_context_t **context_out)
+{
+    monitor_deploy_context_t *context;
+    uintptr_t payload_start;
+    size_t payload_capacity;
+    microkit_channel requester_channel;
+    bool payload_available;
+    int requester;
+
+    requester = monitor_requester_index(ch);
+    context = monitor_deploy_context(ch);
+    payload_available = monitor_requester_payload(requester,
+                                                  &payload_start,
+                                                  &payload_capacity);
+
+    if (context == NULL || !payload_available) {
+        return MON_INVALID_CALL;
+    }
+
+    if (context->request.pending) {
         return MON_FAIL_TO_DEPLOY;
     }
-    deploy_request.num_req_pc = (uint32_t)num_req_pc;
-    deploy_request.target_pc = 0;
-    deploy_request.requested_peer_mask = 0;
-    deploy_request.targeted = false;
-    req_pc_num = (uint32_t)num_req_pc;
-    deploy_request_active = true;
-    monitor_deploy_result_begin((uint32_t)num_req_pc);
+
+    requester_channel = REQUESTER_NOTIFY_CHANNEL_BASE - (microkit_channel)requester;
+
+    context->request = (monitor_deploy_request_t){
+        .num_req_pc = requested_count,
+        .ppc_channel = ch,
+        .requester_channel = requester_channel,
+        .payload_start = payload_start,
+        .payload_capacity = payload_capacity,
+        .pending = true,
+        .notify_completion = false,
+    };
+    monitor_deploy_result_begin(context, requested_count);
+    *context_out = context;
+
     return MON_NO_ERROR;
-}
-
-static inline void monitor_deploy_refresh_request(void)
-{
-    req_pc_num = 0;
-    deploy_request.num_req_pc = 0;
-    deploy_request.target_pc = 0;
-    deploy_request.requested_peer_mask = 0;
-    deploy_request.targeted = false;
-    deploy_request_active = false;
-}
-
-static inline void monitor_finish_deploy_request(void)
-{
-    monitor_deploy_refresh_request();
-    monitor_main_notify_orchestrator();
 }
 
 static inline uint64_t mktsymb_bundle_size(const mktsymb_header_t *header)
@@ -192,67 +262,162 @@ static inline pc_monitor_error protocon_deploy_plan_check(deploy_plan_t *plan)
     return MON_NO_ERROR;
 }
 
-static inline void monitor_call_deploy_second_half(void)
+static void monitor_deploy_one_request(monitor_deploy_context_t *context)
 {
-    seL4_Error err;
-    monitor_deploy_request_t *request = microkit_cothread_my_arg();
+    deploy_plan_t plans[PC_CHILD_PER_MONITOR_MAX_NUM] = {0};
+    protocon_svc_req_t service_request = {0};
+    monitor_deploy_request_t *request;
     payload_info_t payload_info = {0};
-    uint32_t num_req_pc = request->num_req_pc;
+    pc_monitor_error error;
+    seL4_Error err;
+    uint32_t num_req_pc;
+    uint8_t preferred_core;
+    int requester;
+
+    request = &context->request;
+    num_req_pc = request->num_req_pc;
 
     TSLDR_DBG_PRINT(PROGNAME "entry of monitor_call_deploy_protocon_second_half\n");
 
-    if (!request->targeted && monitor_check_deploy_num(num_req_pc) != MON_NO_ERROR) {
-        monitor_deploy_result_complete(MON_INVALID_REQ_PC_NUM);
-        monitor_finish_deploy_request();
-        return;
+    if (!request->targeted) {
+        error = monitor_check_deploy_num(num_req_pc);
+
+        if (error != MON_NO_ERROR) {
+            monitor_deploy_result_complete(context, error);
+            return;
+        }
     }
 
     err = service_manifest_header_parse(&payload_info,
-                                        __carrels_payload_start,
-                                        __carrels_payload_capacity);
+                                        request->payload_start,
+                                        request->payload_capacity);
+
     if (err != seL4_NoError) {
-        monitor_deploy_result_complete(MON_FAIL_TO_DEPLOY);
-        monitor_finish_deploy_request();
+        monitor_deploy_result_complete(context, MON_FAIL_TO_DEPLOY);
         return;
     }
 
     if (request->targeted) {
-        pc_monitor_error error;
-
+        protocon_state_set_requester_channel(request->target_pc, request->requester_channel);
         error = protocon_deploy_to_protocon(&payload_info, request->target_pc);
+
         if (error == MON_NO_ERROR) {
-            monitor_deploy_result_record(request->target_pc);
+            monitor_deploy_result_record(context, request->target_pc);
             error = monitor_acl_apply_deployment(request->target_pc,
                                                  request->requested_peer_mask,
-                                                 &deploy_result.response.connected_peer_mask,
-                                                 &deploy_result.response.rejected_peer_mask,
-                                                 &deploy_result.response.unavailable_peer_mask);
+                                                 &context->result.response.connected_peer_mask,
+                                                 &context->result.response.rejected_peer_mask,
+                                                 &context->result.response.unavailable_peer_mask);
         }
-        monitor_deploy_result_complete(error);
+
+        monitor_deploy_result_complete(context, error);
     } else {
-        deploy_plan_t plans[PC_CHILD_PER_MONITOR_MAX_NUM] = {0};
-        protocon_svc_req_t service_request = {0};
         service_manifest_parse(&payload_info, &service_request);
-        pc_monitor_error error = plan_batch_deployment(&service_request, plans, num_req_pc);
+        requester = monitor_requester_index(request->ppc_channel);
+        preferred_core = requester >= 0 ? (uint8_t)requester : UINT8_MAX;
+        error = plan_batch_deployment(&service_request,
+                                      plans,
+                                      num_req_pc,
+                                      preferred_core);
 
         if (error == MON_NO_ERROR) {
-            error = execute_batch_deployment(&payload_info, plans, num_req_pc);
+            error = execute_batch_deployment(context, &payload_info, plans, num_req_pc);
         }
-        monitor_deploy_result_complete(error);
-    }
 
-    monitor_finish_deploy_request();
+        monitor_deploy_result_complete(context, error);
+    }
 }
 
-static inline pc_monitor_error monitor_deploy_second_half(void)
+static void monitor_deploy_worker(void)
 {
-    if (microkit_cothread_spawn(monitor_call_deploy_second_half, &deploy_request) ==
-        LIBMICROKITCO_NULL_HANDLE) {
+    monitor_deploy_context_t *context = microkit_cothread_my_arg();
+
+    for (;;) {
+        monitor_deploy_one_request(context);
+        context->request.pending = false;
+        if (context->request.notify_completion) {
+            microkit_notify(context->request.requester_channel);
+        }
+
+        /* A worker belongs permanently to one requester context. Keeping it
+         * suspended here avoids recycling a stack whose previous coroutine
+         * is still parked inside its final context switch. */
+        microkit_cothread_yield_to_root();
+    }
+}
+
+static inline pc_monitor_error monitor_deploy_worker_start(monitor_deploy_context_t *context)
+{
+    microkit_cothread_ref_t worker;
+    size_t requester;
+
+    requester = (size_t)(context - deploy_contexts);
+
+    if (deploy_workers[requester] != LIBMICROKITCO_ROOT_THREAD) {
+        return MON_NO_ERROR;
+    }
+
+    worker = microkit_cothread_spawn_suspended(monitor_deploy_worker,
+                                               context);
+
+    if (worker == LIBMICROKITCO_NULL_HANDLE) {
         TSLDR_DBG_PRINT(PROGNAME "cannot initialise monitor cothread for monitor call.\n");
-        monitor_finish_deploy_request();
+        context->request.pending = false;
         return MON_FAIL_TO_INIT_COROUTINE;
     }
+
+    deploy_workers[requester] = worker;
+
     return MON_NO_ERROR;
+}
+
+static seL4_MessageInfo_t monitor_deploy_result_reply(const monitor_deploy_context_t *context)
+{
+    const pc_deploy_result_t *response = &context->result.response;
+
+    microkit_mr_set(PC_DEPLOY_RESULT_REQUESTED_COUNT, response->requested_count);
+    microkit_mr_set(PC_DEPLOY_RESULT_DEPLOYED_COUNT, response->deployed_count);
+    microkit_mr_set(PC_DEPLOY_RESULT_PROTOCON_MASK, response->protocon_mask);
+    microkit_mr_set(PC_DEPLOY_RESULT_CONNECTED_PEER_MASK, response->connected_peer_mask);
+    microkit_mr_set(PC_DEPLOY_RESULT_REJECTED_PEER_MASK, response->rejected_peer_mask);
+    microkit_mr_set(PC_DEPLOY_RESULT_UNAVAILABLE_PEER_MASK, response->unavailable_peer_mask);
+
+    return microkit_msginfo_new(context->result.error, PC_DEPLOY_RESULT_MR_COUNT);
+}
+
+static seL4_MessageInfo_t monitor_deploy_worker_run(monitor_deploy_context_t *context)
+{
+    microkit_cothread_ref_t worker;
+    pc_monitor_error error;
+    co_state_t worker_state;
+    size_t requester;
+
+    error = monitor_deploy_worker_start(context);
+
+    if (error != MON_NO_ERROR) {
+        monitor_deploy_result_complete(context, error);
+        return microkit_msginfo_new(error, 0);
+    }
+
+    requester = (size_t)(context - deploy_contexts);
+    worker = deploy_workers[requester];
+    worker_state = microkit_cothread_query_state(worker);
+
+    if (worker_state != cothread_ready) {
+        return microkit_msginfo_new(MON_FAIL_TO_DEPLOY, 0);
+    }
+
+    /* Run all immediately available deployment work on this PPC's donated
+     * scheduling context. The coroutine returns here only after completing
+     * the deployment or blocking on an external I/O notification. */
+    microkit_cothread_switch_to(worker);
+
+    if (context->result.ready) {
+        return monitor_deploy_result_reply(context);
+    }
+
+    context->request.notify_completion = true;
+    return microkit_msginfo_new(MON_DEPLOY_IN_PROGRESS, 0);
 }
 
 static inline void protocon_pre_instantiate(deploy_plan_t *plan, const payload_info_t *payload)
@@ -309,11 +474,7 @@ static inline void protocon_restart_loader(uint32_t pc_id, seL4_Word entry_point
 #error "Unsupported architecture"
 #endif
 
-    seL4_Error err = seL4_TCB_WriteRegisters(BASE_TCB_CAP + pc_id,
-                                              seL4_True,
-                                              0,
-                                              2,
-                                              &ctxt);
+    seL4_Error err = seL4_TCB_WriteRegisters(BASE_TCB_CAP + pc_id, seL4_True, 0, 2, &ctxt);
     if (err != seL4_NoError) {
         TSLDR_DBG_PRINT(PROGNAME "Failed to restart loader for child %u: %d\n", pc_id, err);
         microkit_internal_crash(err);
@@ -334,40 +495,38 @@ static inline void protocon_start(deploy_plan_t *plan)
     TSLDR_DBG_PRINT(PROGNAME "Started child PD at entrypoint address: %x\n", plan->pc_entry);
 }
 
-seL4_MessageInfo_t monitor_call_deploy_first_half(seL4_Word num_req_pc)
+seL4_MessageInfo_t monitor_call_deploy_first_half(microkit_channel ch, seL4_Word num_req_pc)
 {
+    monitor_deploy_context_t *context = NULL;
     pc_monitor_error err = monitor_check_deploy_num(num_req_pc);
     if (err != MON_NO_ERROR) {
         goto fh_exit;
     }
 
-    err = monitor_reset_deploy_request(num_req_pc);
+    err = monitor_deploy_request_begin(ch, (uint32_t)num_req_pc, &context);
     if (err != MON_NO_ERROR) {
         goto fh_exit;
     }
 
-    err = monitor_deploy_second_half();
-    if (err != MON_NO_ERROR) {
-        monitor_deploy_result_complete(err);
-        goto fh_exit;
-    }
+    return monitor_deploy_worker_run(context);
 
-    /* let the filesystem coroutine execute */
-    microkit_cothread_yield();
 fh_exit:
     return microkit_msginfo_new(err, 0);
 }
 
-seL4_MessageInfo_t monitor_call_deploy_to_protocon(seL4_Word pc_id,
-                                                    seL4_Word peer_mask,
-                                                    seL4_Word peers_all)
+seL4_MessageInfo_t monitor_call_deploy_to_protocon(microkit_channel ch,
+                                                   seL4_Word pc_id,
+                                                   seL4_Word peer_mask,
+                                                   seL4_Word peers_all)
 {
+    monitor_deploy_context_t *context = NULL;
     seL4_Word valid_mask;
     pc_monitor_error err;
 
     if (pc_id >= ca_bootinfo.num_pc) {
         return microkit_msginfo_new(MON_INVALID_PC_ID, 0);
     }
+
     if (!protocon_state_check_lifecycle_state(pc_id, PROTOCON_PASSIVE)) {
         return microkit_msginfo_new(MON_PC_UNAVAILABLE, 0);
     }
@@ -384,59 +543,50 @@ seL4_MessageInfo_t monitor_call_deploy_to_protocon(seL4_Word pc_id,
     if (peer_mask & ((seL4_Word)1U << pc_id)) {
         return microkit_msginfo_new(MON_INVALID_PEER_SET, 0);
     }
-    if (deploy_request_active) {
-        return microkit_msginfo_new(MON_FAIL_TO_DEPLOY, 0);
-    }
-
-    deploy_request.num_req_pc = 1;
-    deploy_request.target_pc = (uint32_t)pc_id;
-    deploy_request.requested_peer_mask = (uint32_t)peer_mask;
-    deploy_request.targeted = true;
-    deploy_request_active = true;
-    monitor_deploy_result_begin(1);
-
-    err = monitor_deploy_second_half();
+    err = monitor_deploy_request_begin(ch, 1, &context);
     if (err != MON_NO_ERROR) {
-        monitor_deploy_result_complete(err);
         return microkit_msginfo_new(err, 0);
     }
-    microkit_cothread_yield();
-    return microkit_msginfo_new(MON_NO_ERROR, 0);
+    context->request.target_pc = (uint32_t)pc_id;
+    context->request.requested_peer_mask = (uint32_t)peer_mask;
+    context->request.targeted = true;
+
+    return monitor_deploy_worker_run(context);
 }
 
-seL4_MessageInfo_t monitor_call_deploy_result(void)
+seL4_MessageInfo_t monitor_call_deploy_result(microkit_channel ch)
 {
-    if (!deploy_result.ready) {
+    monitor_deploy_context_t *context = monitor_deploy_context(ch);
+
+    if (context == NULL) {
+        return microkit_msginfo_new(MON_INVALID_CALL, 0);
+    }
+    if (!context->result.ready) {
         return microkit_msginfo_new(MON_DEPLOY_IN_PROGRESS, 0);
     }
 
-    const pc_deploy_result_t *response = &deploy_result.response;
+    seL4_MessageInfo_t reply = monitor_deploy_result_reply(context);
+    context->result.ready = false;
 
-    microkit_mr_set(PC_DEPLOY_RESULT_REQUESTED_COUNT, response->requested_count);
-    microkit_mr_set(PC_DEPLOY_RESULT_DEPLOYED_COUNT, response->deployed_count);
-    microkit_mr_set(PC_DEPLOY_RESULT_PROTOCON_MASK, response->protocon_mask);
-    microkit_mr_set(PC_DEPLOY_RESULT_CONNECTED_PEER_MASK, response->connected_peer_mask);
-    microkit_mr_set(PC_DEPLOY_RESULT_REJECTED_PEER_MASK, response->rejected_peer_mask);
-    microkit_mr_set(PC_DEPLOY_RESULT_UNAVAILABLE_PEER_MASK,
-                    response->unavailable_peer_mask);
-    return microkit_msginfo_new(deploy_result.error, PC_DEPLOY_RESULT_MR_COUNT);
+    return reply;
 }
 
 static pc_monitor_error protocon_deploy_to_protocon(payload_info_t *info, uint32_t pc_id)
 {
     deploy_plan_t plan = {0};
     protocon_svc_req_t req = {0};
-    uint64_t started_at = monitor_profile_counter();
 
     service_manifest_parse(info, &req);
     service_planner_select_protocon_by_id(&req, &plan, protocon_states, pc_id);
 
     pc_monitor_error err = protocon_deploy_plan_check(&plan);
     if (err != MON_NO_ERROR) {
-        monitor_profile_begin_deploy(pc_id, started_at);
+        monitor_profile_begin_deploy(pc_id, monitor_profile_counter());
         monitor_profile_fail(pc_id);
         return err;
     }
+
+    uint64_t started_at = monitor_profile_counter();
     monitor_profile_begin_deploy(pc_id, started_at);
     monitor_profile_record(pc_id, PC_PROFILE_DEPLOY_PARSE_PLAN, started_at);
 

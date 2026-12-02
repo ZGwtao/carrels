@@ -34,9 +34,14 @@ char *fs_share;
 net_queue_handle_t net_rx_queue;
 net_queue_handle_t net_tx_queue;
 
-#define MKCO_STACK_SIZE (0x10000)
+_Static_assert(LIBMICROKITCO_MAX_COTHREADS == MONITOR_MAX_REQUESTERS + 1,
+               "monitor and libmicrokitco cothread counts must match");
+
 co_control_t co_controller_mem;
+
+#define MKCO_STACK_SIZE (0x10000)
 static char monitor_costacks[MONITOR_MAX_REQUESTERS][MKCO_STACK_SIZE];
+
 static void blocking_wait(microkit_channel ch)
 {
     microkit_cothread_wait_on_channel(ch);
@@ -47,6 +52,10 @@ pc_state_t protocon_states[PC_CHILD_PER_MONITOR_MAX_NUM];
 
 __attribute__((section(".monitor_topology"))) monitor_topology_config_t monitor_topology;
 
+__attribute__((section(".monitor_requesters")))
+monitor_requester_config_t monitor_requester_config;
+
+/* Compatibility fallback for existing single-requester system descriptions. */
 uintptr_t __carrels_payload_start;
 size_t __carrels_payload_capacity;
 

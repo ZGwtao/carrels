@@ -19,6 +19,7 @@
 #include <ioutils/pico_vfs.h>
 
 #include <monitor/fault.h>
+#include <monitor/config/channel.h>
 #include <monitor/mcall.h>
 #include <monitor/minit.h>
 #include <monitor/payload.h>
@@ -43,8 +44,6 @@ enum {
     SERVICE_RESERVED,
 };
 _Static_assert(sizeof(protocon_svc_type_t) == sizeof(int), "protocon_svc_type_t must be int");
-
-#define PC_CHILD_PER_MONITOR_MAX_NUM (16)
 
 typedef uint8_t protocon_lifecycle_state_t;
 enum {
@@ -188,13 +187,6 @@ static inline void protocon_state_memzero_symb_header(uint32_t pc_id)
         protocon_state_set_lifecycle_state(C, PROTOCON_PASSIVE);                                   \
     } while (0);
 
-#define PC_MONITOR_REQUESTER_CHANNEL_DEFAULT (15)
-#define PC_MONITOR_PROTOCON_BASE_CHANNEL (24)
-
-#ifndef PC_CHILD_PER_MONITOR_MAX_NUM
-#define PC_CHILD_PER_MONITOR_MAX_NUM (16)
-#endif
-
 #define INVALID_PC_ID (0xffc)
 
 static inline void protocon_state_set_requester_channel(uint32_t pc_id, microkit_channel channel)
@@ -206,7 +198,7 @@ static inline void protocon_state_set_requester_channel(uint32_t pc_id, microkit
 
 static inline void monitor_main_notify_protocon_requester(microkit_channel pc_id)
 {
-    microkit_channel channel = PC_MONITOR_REQUESTER_CHANNEL_DEFAULT;
+    microkit_channel channel = REQUESTER_NOTIFY_CHANNEL_BASE;
 
     if (pc_id < ca_bootinfo.num_pc &&
         protocon_states[pc_id].requester_channel < MICROKIT_MAX_CHANNELS) {
@@ -218,11 +210,11 @@ static inline void monitor_main_notify_protocon_requester(microkit_channel pc_id
 
 static inline microkit_channel monitor_get_pcid_from_ch(microkit_channel ch)
 {
-    if (ch < PC_MONITOR_PROTOCON_BASE_CHANNEL ||
-        ch >= (PC_MONITOR_PROTOCON_BASE_CHANNEL + PC_CHILD_PER_MONITOR_MAX_NUM)) {
+    if (ch < PROTOCON_CHANNEL_BASE ||
+        ch >= (PROTOCON_CHANNEL_BASE + PC_CHILD_PER_MONITOR_MAX_NUM)) {
         return (INVALID_PC_ID);
     }
-    return ch - PC_MONITOR_PROTOCON_BASE_CHANNEL;
+    return ch - PROTOCON_CHANNEL_BASE;
 }
 
 seL4_Error service_manifest_header_parse(payload_info_t *info,

@@ -618,6 +618,7 @@ def generate(
         sdf, blk_node, board.arch, nvme, timer_system, x86_profile, pci_driver
     )
     container_infra = init_container_infra(sdf)
+    container_infra.engine.serialise_requester_config(output_dir)
     pd_engine = container_infra.pd_engine
     pd_orchestrator = container_infra.pd_orchestrator
     serial_system.add_client(pd_orchestrator)

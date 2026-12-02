@@ -13,7 +13,7 @@ seL4_MessageInfo_t monitor_call_resume_protocon(microkit_channel ch)
         TSLDR_DBG_PRINT(PROGNAME "Invalid PD id given for resume\n");
         return microkit_msginfo_new(MON_INVALID_PC_ID, 0);
     }
-    microkit_channel cid_to_check = target_pd_id + PC_MONITOR_PROTOCON_BASE_CHANNEL;
+    microkit_channel cid_to_check = target_pd_id + PROTOCON_CHANNEL_BASE;
     microkit_channel cid = monitor_get_pcid_from_ch(cid_to_check);
     if (cid == (INVALID_PC_ID)) {
         TSLDR_DBG_PRINT(PROGNAME "Invalid PD id to resume given with ch: %d\n", cid_to_check);
