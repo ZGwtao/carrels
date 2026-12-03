@@ -48,9 +48,7 @@ CFLAGS += -DCARRELS_PROFILE
 
 include $(ROOT)/mk/components.mk
 
-# Benchmark components use the sDDF serial virtualiser for output. Avoid the
-# debug library, whose polling Microkit console path perturbs lifecycle timing.
-LIBS := -lmicrokit -Tmicrokit.ld libsddf_util.a
+benchmark_issuer.elf: LIBS := -lmicrokit -Tmicrokit.ld libsddf_util.a
 
 METAPROGRAM := $(BENCH_DIR)/meta.py
 LAYOUT_ARGS := \
@@ -122,7 +120,8 @@ illegal-call.img: illegal-call.elf $(BENCH_DIR)/payload.mf $(CARRELS)/tools/serv
 
 $(INVALID_IMAGES): .bad-payloads
 
-$(INFRA_IMAGES) $(BENCH_IMAGES): libsddf_util.a
+$(INFRA_IMAGES): libsddf_util_debug.a
+$(BENCH_IMAGES): libsddf_util.a
 
 $(SYSTEM_FILE): $(METAPROGRAM) $(INFRA_IMAGES) $(DTB)
 ifneq ($(strip $(DTS)),)
@@ -171,6 +170,7 @@ $(PATCH_STAMP): $(RAMFS_PHASE2_STAMP) $(INFRA_IMAGES)
 	$(OBJCOPY) --update-section .net_virt_tx_config=net_virt_tx.data network_virt_tx.elf
 	$(OBJCOPY) --update-section .net_vswitch_config=net_vswitch.data network_vswitch.elf
 	$(OBJCOPY) --update-section .net_vswitch_orchestrator_config=net_vswitch_orchestrator.data monitor.elf
+	$(OBJCOPY) --update-section .monitor_requesters=container_monitor_requesters.data monitor.elf
 	$(OBJCOPY) --update-section .serial_client_config=serial_client_container_monitor.data monitor.elf
 	$(OBJCOPY) --update-section .fs_client_config=fs_client_container_monitor.data monitor.elf
 	$(OBJCOPY) --update-section .serial_client_config=serial_client_benchmark_issuer.data benchmark_issuer.elf

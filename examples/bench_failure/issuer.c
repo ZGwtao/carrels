@@ -162,44 +162,69 @@ static void expect_exit_reason(unsigned int pc_id, pc_exit_reason_t expected)
     }
 }
 
-static seL4_Word request_deployment(unsigned int pc_id)
+static microkit_msginfo request_deployment(unsigned int pc_id)
 {
+    microkit_msginfo info;
+
     microkit_mr_set(0, PC_MONITOR_CALL_DEPLOY_TO_PROTOCON);
     microkit_mr_set(1, pc_id);
     microkit_mr_set(2, 0);
     microkit_mr_set(3, 0);
 
-    microkit_msginfo info = microkit_ppcall(MONITOR_CHANNEL, microkit_msginfo_new(0, 4));
+    info = microkit_ppcall(MONITOR_CHANNEL, microkit_msginfo_new(0, 4));
 
-    return microkit_msginfo_get_label(info);
+    return info;
 }
 
-static seL4_Word wait_for_deployment(unsigned int pc_id, bool expect_success)
+static bool deployment_succeeded(seL4_Word error, uint32_t deployed,
+                                 uint32_t mask, unsigned int pc_id)
 {
-    for (;;) {
+    return error == MON_NO_ERROR && deployed == 1 &&
+           mask == ((uint32_t)1U << pc_id);
+}
+
+static bool deployment_rejected(seL4_Word error, uint32_t deployed, uint32_t mask)
+{
+    return error == MON_FAIL_TO_DEPLOY && deployed == 0 && mask == 0;
+}
+
+static seL4_Word
+wait_for_deployment(unsigned int pc_id, bool expect_success, microkit_msginfo info)
+{
+    seL4_Word error;
+    uint32_t deployed;
+    uint32_t mask;
+    bool valid;
+
+    error = microkit_msginfo_get_label(info);
+
+    while (error == MON_DEPLOY_IN_PROGRESS) {
+        wait_for_monitor();
+
         microkit_mr_set(0, PC_MONITOR_CALL_DEPLOY_RESULT);
-        microkit_msginfo info = microkit_ppcall(MONITOR_CHANNEL, microkit_msginfo_new(0, 1));
-        seL4_Word error = microkit_msginfo_get_label(info);
+        info = microkit_ppcall(MONITOR_CHANNEL, microkit_msginfo_new(0, 1));
+        error = microkit_msginfo_get_label(info);
+    }
 
-        if (error == MON_DEPLOY_IN_PROGRESS) {
-            wait_for_monitor();
-            continue;
+    deployed = (uint32_t)microkit_mr_get(PC_DEPLOY_RESULT_DEPLOYED_COUNT);
+    mask = (uint32_t)microkit_mr_get(PC_DEPLOY_RESULT_PROTOCON_MASK);
+
+    if (expect_success) {
+        valid = deployment_succeeded(error, deployed, mask, pc_id);
+
+        if (!valid) {
+            sddf_printf("FAILURE_BENCH|ERROR|expected-deploy|pc=%u|error=%lu|"
+                        "deployed=%u|mask=0x%x\n",
+                        pc_id,
+                        error,
+                        deployed,
+                        mask);
+            microkit_internal_crash(-1);
         }
+    } else {
+        valid = deployment_rejected(error, deployed, mask);
 
-        uint32_t deployed = (uint32_t)microkit_mr_get(PC_DEPLOY_RESULT_DEPLOYED_COUNT);
-        uint32_t mask = (uint32_t)microkit_mr_get(PC_DEPLOY_RESULT_PROTOCON_MASK);
-
-        if (expect_success) {
-            if (error != MON_NO_ERROR || deployed != 1 || mask != ((uint32_t)1U << pc_id)) {
-                sddf_printf("FAILURE_BENCH|ERROR|expected-deploy|pc=%u|error=%lu|"
-                            "deployed=%u|mask=0x%x\n",
-                            pc_id,
-                            error,
-                            deployed,
-                            mask);
-                microkit_internal_crash(-1);
-            }
-        } else if (error != MON_FAIL_TO_DEPLOY || deployed != 0 || mask != 0) {
+        if (!valid) {
             sddf_printf("FAILURE_BENCH|ERROR|expected-rejection|pc=%u|error=%lu|"
                         "deployed=%u|mask=0x%x\n",
                         pc_id,
@@ -208,37 +233,54 @@ static seL4_Word wait_for_deployment(unsigned int pc_id, bool expect_success)
                         mask);
             microkit_internal_crash(-1);
         }
-
-        return error;
     }
+
+    return error;
 }
 
-static void wait_for_reclamation(unsigned int pc_id)
+static void wait_until_inactive(unsigned int pc_id)
 {
-    /* Monitor notifies the issuer whenever a Protocon becomes reusable. The
-     * state query handles coalesced notifications and confirms reclamation. */
     while (protocon_is_running(pc_id)) {
         wait_for_monitor();
     }
 }
 
+static void reclaim_terminated(unsigned int pc_id)
+{
+    microkit_msginfo info;
+    seL4_Word error;
+    seL4_Word target;
+    seL4_Word reclaimed;
+
+    target = (seL4_Word)1U << pc_id;
+    microkit_mr_set(0, PC_MONITOR_CALL_RECLAIM_PROTOCONS);
+    microkit_mr_set(1, target);
+    info = microkit_ppcall(MONITOR_CHANNEL, microkit_msginfo_new(0, 2));
+    error = microkit_msginfo_get_label(info);
+    reclaimed = microkit_mr_get(0);
+
+    if (error != MON_NO_ERROR || reclaimed != target) {
+        sddf_printf("FAILURE_BENCH|ERROR|reclaim|pc=%u|mask=0x%lx\n",
+                    pc_id, reclaimed);
+        microkit_internal_crash(-1);
+    }
+}
+
 static void run_canary(unsigned int pc_id)
 {
+    microkit_msginfo info;
+
 #ifdef BENCH_FAULT_TRACE
     sddf_printf("FAILURE_TRACE|event=canary_begin|child=%u\n", pc_id);
 #endif
     load_image("canary.img");
-
-    if (request_deployment(pc_id) != MON_NO_ERROR) {
-        sddf_printf("FAILURE_BENCH|ERROR|canary-request|pc=%u\n", pc_id);
-        microkit_internal_crash(-1);
-    }
-
-    (void)wait_for_deployment(pc_id, true);
+    info = request_deployment(pc_id);
+    (void)wait_for_deployment(pc_id, true, info);
 #ifdef BENCH_FAULT_TRACE
     sddf_printf("FAILURE_TRACE|event=canary_deployed|child=%u\n", pc_id);
 #endif
-    wait_for_reclamation(pc_id);
+    wait_until_inactive(pc_id);
+    reclaim_terminated(pc_id);
     expect_exit_reason(pc_id, PC_EXIT_TERMINATED);
 #ifdef BENCH_FAULT_TRACE
     sddf_printf("FAILURE_TRACE|event=canary_reclaimed|child=%u\n", pc_id);
@@ -252,16 +294,15 @@ static void run_canary(unsigned int pc_id)
 
 static failure_sample_t run_rejection(const failure_case_t *test, unsigned int pc_id)
 {
+    microkit_msginfo info;
+    uint64_t started_at;
+    uint64_t rejected_at;
+
     load_image(test->image);
-    uint64_t started_at = time_now();
-
-    if (request_deployment(pc_id) != MON_NO_ERROR) {
-        sddf_printf("FAILURE_BENCH|ERROR|rejection-request|case=%s|pc=%u\n", test->name, pc_id);
-        microkit_internal_crash(-1);
-    }
-
-    (void)wait_for_deployment(pc_id, false);
-    uint64_t rejected_at = time_now();
+    started_at = time_now();
+    info = request_deployment(pc_id);
+    (void)wait_for_deployment(pc_id, false, info);
+    rejected_at = time_now();
 
     if (protocon_is_running(pc_id)) {
         sddf_printf("FAILURE_BENCH|ERROR|rejected-pc-running|case=%s|pc=%u\n", test->name, pc_id);
@@ -278,19 +319,19 @@ static failure_sample_t run_rejection(const failure_case_t *test, unsigned int p
 
 static failure_sample_t run_recovery(const failure_case_t *test, unsigned int pc_id)
 {
+    microkit_msginfo info;
+    uint64_t started_at;
+    uint64_t deployed_at;
+    uint64_t recovered_at;
+
     load_image(test->image);
-    uint64_t started_at = time_now();
+    started_at = time_now();
+    info = request_deployment(pc_id);
+    (void)wait_for_deployment(pc_id, true, info);
+    deployed_at = time_now();
 
-    if (request_deployment(pc_id) != MON_NO_ERROR) {
-        sddf_printf("FAILURE_BENCH|ERROR|recovery-request|case=%s|pc=%u\n", test->name, pc_id);
-        microkit_internal_crash(-1);
-    }
-
-    (void)wait_for_deployment(pc_id, true);
-    uint64_t deployed_at = time_now();
-
-    wait_for_reclamation(pc_id);
-    uint64_t recovered_at = time_now();
+    wait_until_inactive(pc_id);
+    recovered_at = time_now();
     expect_exit_reason(pc_id, test->exit_reason);
 
     run_canary(pc_id);
@@ -303,15 +344,12 @@ static failure_sample_t run_recovery(const failure_case_t *test, unsigned int pc
 
 static void run_vm_fault_stress_iteration(unsigned int pc_id)
 {
+    microkit_msginfo info;
+
     load_image("vm-fault.img");
-
-    if (request_deployment(pc_id) != MON_NO_ERROR) {
-        sddf_printf("FAILURE_STRESS|ERROR|vm-fault-request|pc=%u\n", pc_id);
-        microkit_internal_crash(-1);
-    }
-
-    (void)wait_for_deployment(pc_id, true);
-    wait_for_reclamation(pc_id);
+    info = request_deployment(pc_id);
+    (void)wait_for_deployment(pc_id, true, info);
+    wait_until_inactive(pc_id);
     expect_exit_reason(pc_id, PC_EXIT_FAULTED);
     run_canary(pc_id);
 }
