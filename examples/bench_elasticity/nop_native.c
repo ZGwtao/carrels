@@ -13,8 +13,6 @@
 #include <sddf/serial/config.h>
 #include <sddf/timer/config.h>
 
-#include <carrels-user.h>
-
 __attribute__((section(".net_client_config"))) net_client_config_t net_config;
 __attribute__((section(".serial_client_config"))) serial_client_config_t serial_config;
 __attribute__((section(".timer_client_config"))) timer_client_config_t timer_config;
@@ -29,12 +27,13 @@ void init(void)
     assert(serial_config_check_magic(&serial_config));
     assert(timer_config_check_magic(&timer_config));
 
-    microkit_mr_set(0, PC_MONITOR_CALL_TERMINATE);
-    (void)microkit_ppcall(15, microkit_msginfo_new(0, 1));
-
-    for (;;) {
-        __asm__ volatile("" ::: "memory");
-    }
+#if defined(CONFIG_ARCH_AARCH64)
+    __asm__ volatile(".inst 0x00000000");
+#elif defined(CONFIG_ARCH_X86_64)
+    __asm__ volatile("ud2");
+#else
+#error "Unsupported architecture"
+#endif
 }
 
 void notified(microkit_channel channel)

@@ -126,63 +126,62 @@ static void load_payload(void)
     }
 }
 
-static void request_batch_deployment(unsigned int instance_count)
+static microkit_msginfo request_batch_deployment(unsigned int instance_count)
 {
+    microkit_msginfo info;
+
     microkit_mr_set(0, PC_MONITOR_CALL_DEPLOY);
     microkit_mr_set(1, instance_count);
-    microkit_msginfo info = microkit_ppcall(
-        MONITOR_CHANNEL,
-        microkit_msginfo_new(0, 2)
-    );
 
-    if (microkit_msginfo_get_label(info) != MON_NO_ERROR) {
-        sddf_printf("ELASTICITY_BENCH|ERROR|deploy-request|batch=%u|error=%lu\n",
-                    instance_count,
-                    microkit_msginfo_get_label(info));
-        microkit_internal_crash(-1);
-    }
+    info = microkit_ppcall(MONITOR_CHANNEL, microkit_msginfo_new(0, 2));
+
+    return info;
 }
 
-static uint32_t wait_for_batch_deployment(unsigned int instance_count)
+static bool batch_deployment_valid(const pc_deploy_result_t *result,
+                                   unsigned int instance_count)
 {
-    for (;;) {
+    return result->requested_count == instance_count &&
+           result->deployed_count == instance_count &&
+           __builtin_popcount(result->protocon_mask) == instance_count;
+}
+
+static uint32_t
+wait_for_batch_deployment(unsigned int instance_count, microkit_msginfo info)
+{
+    pc_deploy_result_t result;
+    seL4_Word error;
+    bool valid;
+
+    error = microkit_msginfo_get_label(info);
+
+    while (error == MON_DEPLOY_IN_PROGRESS) {
         wait_for_monitor();
 
         microkit_mr_set(0, PC_MONITOR_CALL_DEPLOY_RESULT);
-        microkit_msginfo info = microkit_ppcall(
-            MONITOR_CHANNEL,
-            microkit_msginfo_new(0, 1)
-        );
-        seL4_Word error = microkit_msginfo_get_label(info);
-
-        if (error == MON_DEPLOY_IN_PROGRESS) {
-            continue;
-        }
-
-        pc_deploy_result_t result = {
-            .requested_count =
-                (uint32_t)microkit_mr_get(PC_DEPLOY_RESULT_REQUESTED_COUNT),
-            .deployed_count =
-                (uint32_t)microkit_mr_get(PC_DEPLOY_RESULT_DEPLOYED_COUNT),
-            .protocon_mask =
-                (uint32_t)microkit_mr_get(PC_DEPLOY_RESULT_PROTOCON_MASK),
-        };
-
-        if (error != MON_NO_ERROR || result.requested_count != instance_count ||
-            result.deployed_count != instance_count ||
-            __builtin_popcount(result.protocon_mask) != instance_count) {
-            sddf_printf("ELASTICITY_BENCH|ERROR|deploy-result|batch=%u|"
-                        "requested=%u|deployed=%u|mask=0x%x|error=%lu\n",
-                        instance_count,
-                        result.requested_count,
-                        result.deployed_count,
-                        result.protocon_mask,
-                        error);
-            microkit_internal_crash(-1);
-        }
-
-        return result.protocon_mask;
+        info = microkit_ppcall(MONITOR_CHANNEL, microkit_msginfo_new(0, 1));
+        error = microkit_msginfo_get_label(info);
     }
+
+    result = (pc_deploy_result_t){
+        .requested_count = (uint32_t)microkit_mr_get(PC_DEPLOY_RESULT_REQUESTED_COUNT),
+        .deployed_count = (uint32_t)microkit_mr_get(PC_DEPLOY_RESULT_DEPLOYED_COUNT),
+        .protocon_mask = (uint32_t)microkit_mr_get(PC_DEPLOY_RESULT_PROTOCON_MASK),
+    };
+    valid = batch_deployment_valid(&result, instance_count);
+
+    if (error != MON_NO_ERROR || !valid) {
+        sddf_printf("ELASTICITY_BENCH|ERROR|deploy-result|batch=%u|"
+                    "requested=%u|deployed=%u|mask=0x%x|error=%lu\n",
+                    instance_count,
+                    result.requested_count,
+                    result.deployed_count,
+                    result.protocon_mask,
+                    error);
+        microkit_internal_crash(-1);
+    }
+
+    return result.protocon_mask;
 }
 
 static uint32_t query_running_protocons(void)
@@ -260,25 +259,30 @@ static void collect_reclaim_profile(uint32_t batch_mask, latency_sample_t *sampl
 
 static latency_sample_t run_iteration(unsigned int instance_count)
 {
-    uint64_t started = time_ns();
-    request_batch_deployment(instance_count);
-    uint32_t batch_mask = wait_for_batch_deployment(instance_count);
-    uint64_t deployed = time_ns();
-
+    microkit_msginfo info;
+    uint64_t started;
+    uint64_t deployed;
     uint64_t first_completion;
-    uint64_t reclaimed = wait_for_batch_reclamation(
-        batch_mask,
-        started,
-        &first_completion
-    );
+    uint64_t reclaimed;
+    uint32_t batch_mask;
+    latency_sample_t sample;
 
-    latency_sample_t sample = {
+    started = time_ns();
+    info = request_batch_deployment(instance_count);
+    batch_mask = wait_for_batch_deployment(instance_count, info);
+    deployed = time_ns();
+
+    reclaimed = wait_for_batch_reclamation(batch_mask, started, &first_completion);
+
+    sample = (latency_sample_t){
         .deploy_ns = deployed - started,
         .first_completion_ns = first_completion,
         .reclaim_ns = reclaimed - deployed,
         .lifecycle_ns = reclaimed - started,
     };
+
     collect_reclaim_profile(batch_mask, &sample);
+
     return sample;
 }
 
