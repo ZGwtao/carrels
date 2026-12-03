@@ -33,13 +33,10 @@ CFLAGS += \
 
 include $(ROOT)/mk/components.mk
 
-# Benchmark output uses the sDDF serial queue. Polling debug output would
-# perturb the lifecycle measurements.
-LIBS := -lmicrokit -Tmicrokit.ld libsddf_util.a
+# The issuer reports through its serial queue; drivers use Microkit debug output.
+benchmark_issuer.elf: LIBS := -lmicrokit -Tmicrokit.ld libsddf_util.a
 
-# This benchmark uses the same 16-Protocon topology as bench_lifecycle. Keeping
-# one metaprogram avoids two copies of the board-specific system description.
-METAPROGRAM := $(CARRELS)/examples/bench_lifecycle/meta.py
+METAPROGRAM := $(BENCH_DIR)/meta.py
 LAYOUT_ARGS := \
 	--vm-layout $(PROTOCON_VM_LAYOUT) \
 	--monitor-vm-layout $(CONTAINER_COMPONENT_DIR)/config/monitor_vm_layout.py
@@ -91,7 +88,8 @@ $(PAYLOAD_IMAGES): nop-%.img: nop-%.elf $(BENCH_DIR)/nop.mf \
 	$(PYTHON) $(CARRELS)/tools/service-helper.py \
 		--mf $(BENCH_DIR)/nop.mf --elf $< -o $@
 
-$(INFRA_IMAGES) $(PAYLOAD_IMAGES): libsddf_util.a
+$(INFRA_IMAGES): libsddf_util_debug.a
+$(PAYLOAD_IMAGES): libsddf_util.a
 
 $(SYSTEM_FILE): $(METAPROGRAM) $(INFRA_IMAGES) $(DTB)
 ifneq ($(strip $(DTS)),)
@@ -140,6 +138,7 @@ $(PATCH_STAMP): $(RAMFS_PHASE2_STAMP) $(INFRA_IMAGES)
 	$(OBJCOPY) --update-section .net_virt_tx_config=net_virt_tx.data network_virt_tx.elf
 	$(OBJCOPY) --update-section .net_vswitch_config=net_vswitch.data network_vswitch.elf
 	$(OBJCOPY) --update-section .net_vswitch_orchestrator_config=net_vswitch_orchestrator.data monitor.elf
+	$(OBJCOPY) --update-section .monitor_requesters=container_monitor_requesters.data monitor.elf
 	$(OBJCOPY) --update-section .serial_client_config=serial_client_container_monitor.data monitor.elf
 	$(OBJCOPY) --update-section .fs_client_config=fs_client_container_monitor.data monitor.elf
 	$(OBJCOPY) --update-section .serial_client_config=serial_client_benchmark_issuer.data benchmark_issuer.elf

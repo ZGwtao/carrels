@@ -29,12 +29,13 @@ void init(void)
     assert(serial_config_check_magic(&serial_config));
     assert(timer_config_check_magic(&timer_config));
 
-    microkit_mr_set(0, PC_MONITOR_CALL_TERMINATE);
-    (void)microkit_ppcall(15, microkit_msginfo_new(0, 1));
-
-    for (;;) {
-        __asm__ volatile("" ::: "memory");
-    }
+#if defined(CONFIG_ARCH_AARCH64)
+    __asm__ volatile(".inst 0x00000000");
+#elif defined(CONFIG_ARCH_X86_64)
+    __asm__ volatile("ud2");
+#else
+#error "Unsupported architecture"
+#endif
 }
 
 void notified(microkit_channel channel)

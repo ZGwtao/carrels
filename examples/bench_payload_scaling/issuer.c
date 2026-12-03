@@ -116,58 +116,60 @@ static void load_payload(const payload_level_t *payload)
     }
 }
 
-static void request_deployment(unsigned int pc_id)
+static microkit_msginfo request_deployment(unsigned int pc_id)
 {
+    microkit_msginfo info;
+    seL4_Word error;
+
     microkit_mr_set(0, PC_MONITOR_CALL_DEPLOY_TO_PROTOCON);
     microkit_mr_set(1, pc_id);
     microkit_mr_set(2, 0);
     microkit_mr_set(3, 0);
 
-    microkit_msginfo info = microkit_ppcall(
-        MONITOR_CHANNEL,
-        microkit_msginfo_new(0, 4)
-    );
-    if (microkit_msginfo_get_label(info) != MON_NO_ERROR) {
-        sddf_printf("PAYLOAD_BENCH|ERROR|deploy-request|pc=%u|error=%lu\n",
-                    pc_id,
-                    microkit_msginfo_get_label(info));
+    info = microkit_ppcall(MONITOR_CHANNEL, microkit_msginfo_new(0, 4));
+    error = microkit_msginfo_get_label(info);
+
+    if (error != MON_NO_ERROR && error != MON_DEPLOY_IN_PROGRESS) {
+        sddf_printf("PAYLOAD_BENCH|ERROR|deploy-request|pc=%u|error=%lu\n", pc_id, error);
         microkit_internal_crash(-1);
     }
+
+    return info;
 }
 
-static void wait_for_deployment(unsigned int pc_id)
+static bool deployment_result_valid(const pc_deploy_result_t *result, unsigned int pc_id)
 {
-    for (;;) {
+    return result->requested_count == 1 &&
+           result->deployed_count == 1 &&
+           result->protocon_mask == ((uint32_t)1U << pc_id);
+}
+
+static void wait_for_deployment(unsigned int pc_id, microkit_msginfo info)
+{
+    pc_deploy_result_t result;
+    seL4_Word error;
+    bool valid;
+
+    error = microkit_msginfo_get_label(info);
+
+    while (error == MON_DEPLOY_IN_PROGRESS) {
         wait_for_monitor();
 
         microkit_mr_set(0, PC_MONITOR_CALL_DEPLOY_RESULT);
-        microkit_msginfo info = microkit_ppcall(
-            MONITOR_CHANNEL,
-            microkit_msginfo_new(0, 1)
-        );
-        seL4_Word error = microkit_msginfo_get_label(info);
+        info = microkit_ppcall(MONITOR_CHANNEL, microkit_msginfo_new(0, 1));
+        error = microkit_msginfo_get_label(info);
+    }
 
-        if (error == MON_DEPLOY_IN_PROGRESS) {
-            continue;
-        }
+    result = (pc_deploy_result_t){
+        .requested_count = (uint32_t)microkit_mr_get(PC_DEPLOY_RESULT_REQUESTED_COUNT),
+        .deployed_count = (uint32_t)microkit_mr_get(PC_DEPLOY_RESULT_DEPLOYED_COUNT),
+        .protocon_mask = (uint32_t)microkit_mr_get(PC_DEPLOY_RESULT_PROTOCON_MASK),
+    };
+    valid = deployment_result_valid(&result, pc_id);
 
-        pc_deploy_result_t result = {
-            .requested_count =
-                (uint32_t)microkit_mr_get(PC_DEPLOY_RESULT_REQUESTED_COUNT),
-            .deployed_count =
-                (uint32_t)microkit_mr_get(PC_DEPLOY_RESULT_DEPLOYED_COUNT),
-            .protocon_mask =
-                (uint32_t)microkit_mr_get(PC_DEPLOY_RESULT_PROTOCON_MASK),
-        };
-
-        if (error != MON_NO_ERROR || result.requested_count != 1 ||
-            result.deployed_count != 1 || result.protocon_mask != ((uint32_t)1U << pc_id)) {
-            sddf_printf("PAYLOAD_BENCH|ERROR|deploy-result|pc=%u|error=%lu\n",
-                        pc_id,
-                        error);
-            microkit_internal_crash(-1);
-        }
-        return;
+    if (error != MON_NO_ERROR || !valid) {
+        sddf_printf("PAYLOAD_BENCH|ERROR|deploy-result|pc=%u|error=%lu\n", pc_id, error);
+        microkit_internal_crash(-1);
     }
 }
 
@@ -195,13 +197,18 @@ static void wait_for_reclamation(unsigned int pc_id)
 
 static latency_sample_t run_iteration(unsigned int pc_id)
 {
-    uint64_t started = time_ns();
-    request_deployment(pc_id);
-    wait_for_deployment(pc_id);
+    microkit_msginfo info;
+    uint64_t started;
+    uint64_t deployed;
+    uint64_t reclaimed;
 
-    uint64_t deployed = time_ns();
+    started = time_ns();
+    info = request_deployment(pc_id);
+    wait_for_deployment(pc_id, info);
+
+    deployed = time_ns();
     wait_for_reclamation(pc_id);
-    uint64_t reclaimed = time_ns();
+    reclaimed = time_ns();
 
     return (latency_sample_t){
         .deploy_ns = deployed - started,
