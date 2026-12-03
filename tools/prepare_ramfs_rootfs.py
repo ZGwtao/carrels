@@ -27,6 +27,9 @@ def main() -> None:
     parser.add_argument("source", type=Path)
     parser.add_argument("destination", type=Path)
     parser.add_argument("files", nargs="*")
+    parser.add_argument("--monitor-name", default="container_monitor")
+    parser.add_argument("--symbol-offset", type=int, default=0)
+    parser.add_argument("--symbol-count", type=int)
     args = parser.parse_args()
 
     if args.destination.exists():
@@ -36,8 +39,18 @@ def main() -> None:
 
     if args.role == "monitor":
         copy_files(args.source, args.destination,
-                   ("container_monitor.svc", "container_monitor.dlg", "*.data",
-                    "symbols/*.mktsym"))
+                   (f"{args.monitor_name}.svc", f"{args.monitor_name}.dlg", "*.data"))
+
+        symbols_dir = args.source / "symbols"
+        symbols = sorted(symbols_dir.glob("protocon*.mktsym"))
+
+        if args.symbol_count is not None:
+            symbols = [symbols_dir / f"protocon{args.symbol_offset + index}.mktsym"
+                       for index in range(args.symbol_count)]
+
+        for index, symbol in enumerate(symbols):
+            target = symbol.name if args.symbol_count is None else f"protocon{index}.mktsym"
+            shutil.copy2(symbol, args.destination / target)
     else:
         copy_files(args.source, args.destination,
                    ("protocon.elf", "trampoline.elf"))
