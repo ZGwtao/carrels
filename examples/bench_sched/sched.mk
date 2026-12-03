@@ -51,7 +51,9 @@ endif
 include $(ROOT)/mk/components.mk
 include $(BENCH_DIR)/coremark.mk
 
-LIBS := -lmicrokit -Tmicrokit.ld libsddf_util.a
+# The issuer uses its serial queue; drivers use Microkit debug output.
+benchmark_issuer.elf: LIBS := -lmicrokit -Tmicrokit.ld libsddf_util.a
+
 METAPROGRAM := $(BENCH_DIR)/meta.py
 LAYOUT_ARGS := \
 	--vm-layout $(PROTOCON_VM_LAYOUT) \
@@ -102,7 +104,8 @@ nop-native.img: nop-native.elf $(BENCH_DIR)/nop.mf $(CARRELS)/tools/service-help
 	$(PYTHON) $(CARRELS)/tools/service-helper.py \
 		--mf $(BENCH_DIR)/nop.mf --elf $< -o $@
 
-$(INFRA_IMAGES) $(PAYLOAD_IMAGES): libsddf_util.a
+$(INFRA_IMAGES): libsddf_util_debug.a
+$(PAYLOAD_IMAGES): libsddf_util.a
 
 $(SYSTEM_FILE): $(METAPROGRAM) $(INFRA_IMAGES) $(DTB)
 ifneq ($(strip $(DTS)),)
@@ -151,6 +154,7 @@ $(PATCH_STAMP): $(RAMFS_PHASE2_STAMP) $(INFRA_IMAGES)
 	$(OBJCOPY) --update-section .net_virt_tx_config=net_virt_tx.data network_virt_tx.elf
 	$(OBJCOPY) --update-section .net_vswitch_config=net_vswitch.data network_vswitch.elf
 	$(OBJCOPY) --update-section .net_vswitch_orchestrator_config=net_vswitch_orchestrator.data monitor.elf
+	$(OBJCOPY) --update-section .monitor_requesters=container_monitor_requesters.data monitor.elf
 	$(OBJCOPY) --update-section .serial_client_config=serial_client_container_monitor.data monitor.elf
 	$(OBJCOPY) --update-section .fs_client_config=fs_client_container_monitor.data monitor.elf
 	$(OBJCOPY) --update-section .serial_client_config=serial_client_benchmark_issuer.data benchmark_issuer.elf

@@ -146,51 +146,48 @@ static void load_payload(void)
     }
 }
 
-static seL4_Word request_deployment(void)
+static microkit_msginfo request_deployment(void)
 {
+    microkit_msginfo info;
+
     microkit_mr_set(0, PC_MONITOR_CALL_DEPLOY);
     microkit_mr_set(1, 1);
 
-    microkit_msginfo info = microkit_ppcall(
-        MONITOR_CHANNEL,
-        microkit_msginfo_new(0, 2)
-    );
+    info = microkit_ppcall(MONITOR_CHANNEL, microkit_msginfo_new(0, 2));
 
-    return microkit_msginfo_get_label(info);
+    return info;
 }
 
-static uint32_t wait_for_deployment(void)
+static uint32_t wait_for_deployment(microkit_msginfo info)
 {
-    for (;;) {
+    seL4_Word error;
+    uint32_t deployed_count;
+    uint32_t protocon_mask;
+    bool valid;
+
+    error = microkit_msginfo_get_label(info);
+
+    while (error == MON_DEPLOY_IN_PROGRESS) {
         wait_on_channel(MONITOR_NOTIFICATION);
 
         microkit_mr_set(0, PC_MONITOR_CALL_DEPLOY_RESULT);
-        microkit_msginfo info = microkit_ppcall(
-            MONITOR_CHANNEL,
-            microkit_msginfo_new(0, 1)
-        );
-        seL4_Word error = microkit_msginfo_get_label(info);
-
-        if (error == MON_DEPLOY_IN_PROGRESS) {
-            continue;
-        }
-
-        uint32_t deployed_count =
-            (uint32_t)microkit_mr_get(PC_DEPLOY_RESULT_DEPLOYED_COUNT);
-        uint32_t protocon_mask =
-            (uint32_t)microkit_mr_get(PC_DEPLOY_RESULT_PROTOCON_MASK);
-
-        if (error != MON_NO_ERROR || deployed_count != 1 ||
-            __builtin_popcount(protocon_mask) != 1) {
-            sddf_printf("SCHED_BENCH|ERROR|deploy-result|count=%u|mask=0x%x|error=%lu\n",
-                        deployed_count,
-                        protocon_mask,
-                        error);
-            microkit_internal_crash(-1);
-        }
-
-        return protocon_mask;
+        info = microkit_ppcall(MONITOR_CHANNEL, microkit_msginfo_new(0, 1));
+        error = microkit_msginfo_get_label(info);
     }
+
+    deployed_count = (uint32_t)microkit_mr_get(PC_DEPLOY_RESULT_DEPLOYED_COUNT);
+    protocon_mask = (uint32_t)microkit_mr_get(PC_DEPLOY_RESULT_PROTOCON_MASK);
+    valid = deployed_count == 1 && __builtin_popcount(protocon_mask) == 1;
+
+    if (error != MON_NO_ERROR || !valid) {
+        sddf_printf("SCHED_BENCH|ERROR|deploy-result|count=%u|mask=0x%x|error=%lu\n",
+                    deployed_count,
+                    protocon_mask,
+                    error);
+        microkit_internal_crash(-1);
+    }
+
+    return protocon_mask;
 }
 
 static uint32_t query_running_protocons(void)
@@ -211,14 +208,19 @@ static uint32_t query_running_protocons(void)
 
 static void run_lifecycle_operation(void)
 {
-    seL4_Word error = request_deployment();
+    microkit_msginfo info;
+    seL4_Word error;
+    uint32_t deployed_mask;
 
-    if (error != MON_NO_ERROR) {
+    info = request_deployment();
+    error = microkit_msginfo_get_label(info);
+
+    if (error != MON_NO_ERROR && error != MON_DEPLOY_IN_PROGRESS) {
         sddf_printf("SCHED_BENCH|ERROR|deploy-request|error=%lu\n", error);
         microkit_internal_crash(-1);
     }
 
-    uint32_t deployed_mask = wait_for_deployment();
+    deployed_mask = wait_for_deployment(info);
 
     while (query_running_protocons() & deployed_mask) {
         wait_on_channel(MONITOR_NOTIFICATION);
@@ -227,22 +229,30 @@ static void run_lifecycle_operation(void)
 
 static void prepare_monitor(void)
 {
+    microkit_msginfo info;
+    seL4_Word error;
+    uint32_t deployed_mask;
+
     for (;;) {
-        seL4_Word error = request_deployment();
+        info = request_deployment();
+        error = microkit_msginfo_get_label(info);
 
         if (error == MON_INVALID_REQ_PC_NUM) {
             wait_until(time_now() + 1000000ULL);
             continue;
         }
-        if (error != MON_NO_ERROR) {
+
+        if (error != MON_NO_ERROR && error != MON_DEPLOY_IN_PROGRESS) {
             sddf_printf("SCHED_BENCH|ERROR|monitor-prepare|error=%lu\n", error);
             microkit_internal_crash(-1);
         }
 
-        uint32_t deployed_mask = wait_for_deployment();
+        deployed_mask = wait_for_deployment(info);
+
         while (query_running_protocons() & deployed_mask) {
             wait_on_channel(MONITOR_NOTIFICATION);
         }
+
         return;
     }
 }

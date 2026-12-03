@@ -122,6 +122,8 @@ def create_container_infra(sdf: SDF, count: int):
         "container_monitor",
         "monitor.elf",
         priority=MONITOR_PRIORITY,
+        passive=True,
+        fpu=board.arch == SDF.Arch.X86_64,
         stack_size=0x10000,
         delegatee=True,
     )
@@ -242,6 +244,7 @@ def generate(sdf_path: str, output_dir: str, dtb: Optional[DeviceTree], count: i
         network.add_acl_rule(protocon, network_tx, True, True)
     assert network.serialise_config(output_dir)
     assert sdf.gensvc(output_dir)
+    engine.serialise_requester_config(output_dir)
 
     shutil.copyfile("ramfs_server.elf", "monitor_fs.elf")
     shutil.copyfile("ramfs_server.elf", "issuer_fs.elf")
