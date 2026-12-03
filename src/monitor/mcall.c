@@ -93,6 +93,9 @@ seL4_MessageInfo_t monitor_main_handle_pccall(microkit_channel ch)
         TSLDR_DBG_PRINT(PROGNAME "Query states of dynamic PDs\n");
         ret = monitor_call_query_protocons(ch);
         break;
+    case PC_MONITOR_CALL_RECLAIM_PROTOCONS:
+        ret = monitor_call_reclaim_protocons(microkit_mr_get(1));
+        break;
     case PC_MONITOR_CALL_TERMINATE_EXT: {
         microkit_channel target_pd_id = seL4_GetMR(1);
         if (ch >= 24) {

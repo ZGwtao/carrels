@@ -43,6 +43,43 @@ seL4_MessageInfo_t monitor_reclaim_protocon(microkit_channel pc_id)
     return monitor_reclaim_protocon_restore(pc_id);
 }
 
+seL4_MessageInfo_t monitor_call_reclaim_protocons(seL4_Word requested)
+{
+    bool reclaimable;
+    microkit_channel pc_id;
+    seL4_MessageInfo_t reclaim;
+    seL4_Word error;
+    seL4_Word reclaimed;
+    seL4_Word target;
+
+    reclaimed = 0;
+
+    for (pc_id = 0; pc_id < ca_bootinfo.num_pc; pc_id++) {
+        target = (seL4_Word)1U << pc_id;
+
+        if ((requested & target) == 0) {
+            continue;
+        }
+
+        reclaimable = protocon_state_check_lifecycle_state(pc_id,
+                                                           PROTOCON_RECLAIMABLE);
+        if (!reclaimable) {
+            continue;
+        }
+
+        reclaim = monitor_reclaim_protocon(pc_id);
+        error = microkit_msginfo_get_label(reclaim);
+
+        if (error == MON_NO_ERROR) {
+            reclaimed |= target;
+        }
+    }
+
+    microkit_mr_set(0, reclaimed);
+
+    return microkit_msginfo_new(MON_NO_ERROR, 1);
+}
+
 seL4_MessageInfo_t monitor_reclaim_faulted_protocon(uint32_t pc_id)
 {
     /* A UserException reply will leave the faulting TCB inactive after the

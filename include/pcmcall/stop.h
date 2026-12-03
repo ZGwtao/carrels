@@ -18,6 +18,9 @@ seL4_MessageInfo_t monitor_call_stop_and_restore_protocon(microkit_channel ch,
 seL4_MessageInfo_t monitor_call_mark_protocon_reclaimable(microkit_channel ch,
                                                           pc_exit_reason_t reason);
 
+/* Reclaim requested RECLAIMABLE Protocons and return the successful bitmap in MR0. */
+seL4_MessageInfo_t monitor_call_reclaim_protocons(seL4_Word requested);
+
 void monitor_mark_protocon_reclaimable(uint32_t pc_id, pc_exit_reason_t reason);
 
 seL4_MessageInfo_t monitor_reclaim_faulted_protocon(uint32_t pc_id);
