@@ -1,7 +1,7 @@
 # Copyright 2026, UNSW
 # SPDX-License-Identifier: BSD-2-Clause
 
-SUPPORTED_BOARDS := qemu_virt_aarch64 maaxboard
+SUPPORTED_BOARDS := qemu_virt_aarch64 x86_64_generic maaxboard
 PROTOCONS_PER_CORE ?= 4
 PROTOCON_COUNT := $(shell expr $(BENCH_CORES) \* $(PROTOCONS_PER_CORE))
 CORE_IDS_1 := 0
@@ -21,6 +21,11 @@ LIBMICROKITCO_PATH := $(CARRELS)/dep/libmicrokitco
 SYSTEM_FILE := bench_monitor_scaling.system
 IMAGE_FILE := bench_monitor_scaling-$(MONITOR_MODE).img
 REPORT_FILE := report.txt
+META_BOARD := $(MICROKIT_BOARD)
+ifeq ($(MICROKIT_BOARD),x86_64_generic)
+X86_BOARD ?= qemu_virt_x86
+META_BOARD := $(X86_BOARD)
+endif
 # The SMP SDK image is built for four QEMU CPUs. BENCH_CORES selects how many
 # of those CPUs host an issuer and four Protocons.
 QEMU_CPUS := 4
@@ -40,7 +45,7 @@ CFLAGS += \
 	-DBATCH_SIZE=$(BENCH_BATCH_SIZE)
 include $(ROOT)/mk/components.mk
 
-LIBS := -lmicrokit -Tmicrokit.ld libsddf_util.a
+LIBS := -lmicrokit -Tmicrokit.ld libsddf_util_debug.a
 METAPROGRAM := $(BENCH_DIR)/meta.py
 SDFGEN_PYTHONPATH ?=
 META_PYTHONPATH := $(CARRELS)/examples/simple/meta$(if $(SDFGEN_PYTHONPATH),:$(SDFGEN_PYTHONPATH))
@@ -75,6 +80,7 @@ benchmark_payload.o: $(BENCH_DIR)/package_payload.S nop-native.img
 	$(CC) -c $(PC_CFLAGS) $(CFLAGS) \
 		-DBENCHMARK_PAYLOAD_PATH=\"$(abspath nop-native.img)\" $< -o $@
 
+benchmark_issuer.elf: LIBS := -lmicrokit -Tmicrokit.ld libsddf_util.a
 benchmark_issuer.elf: issuer.o benchmark_payload.o \
 		$(PC_LIBMICROKITCO_OBJ) pc/$(PC_LIBTRUSTEDLO_OBJ) libsddf_util.a
 	$(LD) $(LDFLAGS) -L$(BOARD_DIR)/lib $^ $(LIBS) -o $@
@@ -88,6 +94,7 @@ $(MONITOR_IMAGES): monitor.elf
 nop-native.o: $(BENCH_DIR)/nop_native.c
 	$(CC) -c $(PC_CFLAGS) $(CFLAGS) $< -o $@
 
+nop-native.elf: LIBS := -lmicrokit -Tmicrokit.ld libsddf_util.a
 nop-native.elf: nop-native.o pc/$(PC_LIBTRUSTEDLO_OBJ) libsddf_util.a
 	$(LD) $(LDFLAGS) -L$(BOARD_DIR)/lib -Ttext=0x2800000 $^ $(LIBS) -o $@
 
@@ -95,7 +102,8 @@ nop-native.img: nop-native.elf $(BENCH_DIR)/nop.mf $(CARRELS)/tools/service-help
 	$(PYTHON) $(CARRELS)/tools/service-helper.py \
 		--mf $(BENCH_DIR)/nop.mf --elf $< -o $@
 
-$(INFRA_IMAGES) $(PAYLOAD_IMAGES): libsddf_util.a
+$(INFRA_IMAGES): libsddf_util_debug.a
+$(PAYLOAD_IMAGES): libsddf_util.a
 
 # The board-specific Ethernet ELF is an intermediate prerequisite of
 # eth_driver.elf and its component makefile does not express this archive
@@ -104,7 +112,7 @@ eth_driver_virtio.elf eth_driver_imx.elf: libsddf_util.a
 
 $(SYSTEM_FILE): $(METAPROGRAM) $(INFRA_IMAGES) $(DTB)
 	PYTHONPATH=$(META_PYTHONPATH) $(PYTHON) -B $(METAPROGRAM) \
-		--sddf $(SDDF) --board $(MICROKIT_BOARD) --dtb $(DTB) \
+		--sddf $(SDDF) --board $(META_BOARD) $(if $(DTB),--dtb $(DTB)) \
 		--output . --sdf $@ --objcopy $(OBJCOPY) $(LAYOUT_ARGS) \
 		--mode $(MONITOR_MODE) --cores $(BENCH_CORES) \
 		--protocons-per-core $(PROTOCONS_PER_CORE) \

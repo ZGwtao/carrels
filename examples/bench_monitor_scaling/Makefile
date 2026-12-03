@@ -15,14 +15,24 @@ export MICROKIT_CONFIG ?= smp-benchmark
 export BENCH_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 BENCH_CORES ?= 2
 PROTOCONS_PER_CORE ?= 4
+ifeq ($(MICROKIT_BOARD),x86_64_generic)
+X86_BOARD ?= qemu_virt_x86
+BENCH_MONITOR_FPU ?= 1
+else
 BENCH_MONITOR_FPU ?= 0
+endif
 
 ifeq ($(filter $(BENCH_CORES),1 2 3 4),)
 $(error BENCH_CORES must be one of: 1 2 3 4)
 endif
 
+ifeq ($(MICROKIT_BOARD),x86_64_generic)
+export BUILD_ROOT ?= \
+	$(BENCH_DIR)/build/$(MICROKIT_BOARD)/$(X86_BOARD)/$(MICROKIT_CONFIG)/cores$(BENCH_CORES)
+else
 export BUILD_ROOT ?= \
 	$(BENCH_DIR)/build/$(MICROKIT_BOARD)/$(MICROKIT_CONFIG)/cores$(BENCH_CORES)
+endif
 
 MODES := centralised distributed
 
@@ -46,6 +56,7 @@ $(BUILD_ROOT)/%/Makefile: scaling.mk Makefile
 	echo "BUILD_DIR := $(dir $@)" >> $@
 	echo "MICROKIT_BOARD := $(MICROKIT_BOARD)" >> $@
 	echo "MICROKIT_CONFIG := $(MICROKIT_CONFIG)" >> $@
+	echo "X86_BOARD := $(X86_BOARD)" >> $@
 	echo "BENCH_CORES := $(BENCH_CORES)" >> $@
 	echo "PROTOCONS_PER_CORE := $(PROTOCONS_PER_CORE)" >> $@
 	echo "BENCH_MONITOR_FPU := $(BENCH_MONITOR_FPU)" >> $@

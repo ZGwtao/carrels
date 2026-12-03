@@ -20,6 +20,8 @@ PD = SDF.ProtectionDomain
 MR = SDF.MemoryRegion
 MAP = SDF.Map
 Channel = SDF.Channel
+IoPort = SDF.IoPort
+IrqIoapic = SDF.IrqIoapic
 
 PROTOCONS_PER_CORE = 4
 # The native nop payload does not allocate from a Unikraft heap. Keep the
@@ -58,6 +60,14 @@ def device_nodes(dtb: Optional[DeviceTree]):
 def create_timer(sdf: SDF, node):
     driver = PD("timer_driver", "timer_driver.elf", priority=254, cpu=0)
     system = Sddf.Timer(sdf, node, driver)
+
+    if board.arch == SDF.Arch.X86_64:
+        registers = MR(sdf, "hpet_regs", 0x1000, paddr=0xFED00000)
+        sdf.add_mr(registers)
+        driver.add_map(MAP(registers, 0x50000000, "rw", cached=False))
+        driver.add_irq(IrqIoapic(ioapic_id=0, pin=2, vector=107, id=0,
+                                 trigger=IrqIoapic.Trigger.EDGE))
+
     sdf.add_pd(driver)
     return system
 
@@ -67,6 +77,11 @@ def create_serial(sdf: SDF, node):
     virt_tx = PD("serial_virt_tx", "serial_virt_tx.elf", priority=99, cpu=0)
     virt_rx = PD("serial_virt_rx", "serial_virt_rx.elf", priority=99, cpu=0)
     system = Sddf.Serial(sdf, node, driver, virt_tx, virt_rx=virt_rx)
+
+    if board.arch == SDF.Arch.X86_64:
+        driver.add_ioport(IoPort(0x3F8, 8, 0))
+        driver.add_irq(IrqIoapic(ioapic_id=0, pin=4, vector=0, id=1))
+
     add_pds(sdf, driver, virt_tx, virt_rx)
     return system
 
@@ -74,6 +89,18 @@ def create_serial(sdf: SDF, node):
 def create_network(sdf: SDF, node, orchestrator: PD):
     driver = PD("ethernet_driver", "eth_driver.elf", priority=101, cpu=0,
                 budget=100, period=400)
+
+    if board.arch == SDF.Arch.X86_64:
+        rings = MR(sdf, "hw_net_rings", 0x10000, paddr=0x7A000000)
+        registers = MR(sdf, "virtio_net_regs", 0x4000, paddr=0xFE000000)
+        sdf.add_mr(rings)
+        sdf.add_mr(registers)
+        driver.add_map(MAP(rings, 0x70000000, "rw"))
+        driver.add_map(MAP(registers, 0x60000000, "rw", cached=False))
+        driver.add_irq(IrqIoapic(ioapic_id=0, pin=11, vector=1, id=16))
+        driver.add_ioport(IoPort(0xCF8, 4, 1))
+        driver.add_ioport(IoPort(0xCFC, 4, 2))
+
     virt_tx = PD("net_virt_tx", "network_virt_tx.elf", priority=100,
                  cpu=0, budget=20000)
     virt_rx = PD("net_virt_rx", "network_virt_rx.elf", priority=99, cpu=0)
@@ -85,8 +112,9 @@ def create_network(sdf: SDF, node, orchestrator: PD):
 
 
 def create_monitor(index: int, cpu: int, fpu: bool) -> PD:
+    # Cross-core PPC to an x86 passive Monitor stalls with the current SDK.
     return PD(f"container_monitor{index}", f"monitor{index}.elf",
-              priority=64, cpu=cpu, passive=True,
+              priority=64, cpu=cpu, passive=board.arch != SDF.Arch.X86_64,
               fpu=fpu, stack_size=0x10000, delegatee=True)
 
 

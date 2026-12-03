@@ -33,8 +33,10 @@ void init(void)
      * leave the TCB inactive after eager reclaim. */
 #if defined(CONFIG_ARCH_AARCH64)
     __asm__ volatile(".inst 0x00000000");
+#elif defined(CONFIG_ARCH_X86_64)
+    __asm__ volatile("ud2");
 #else
-#error "bench_monitor_scaling supports AArch64 UserException termination only"
+#error "bench_monitor_scaling requires AArch64 or x86_64 UserException termination"
 #endif
 }
 

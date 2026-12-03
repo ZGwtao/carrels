@@ -67,6 +67,15 @@ static uint64_t time_ns(void)
     return sddf_timer_time_now(timer_config.driver_id);
 }
 
+static void cpu_relax(void)
+{
+#if defined(__x86_64__)
+    __asm__ volatile("pause" ::: "memory");
+#else
+    __asm__ volatile("yield" ::: "memory");
+#endif
+}
+
 static unsigned int issuer_id(void)
 {
     size_t length = 0;
@@ -120,7 +129,11 @@ static void wait_for_monitor(void)
         status = (pc_monitor_status_t)microkit_mr_get(0);
 
         if (status == PC_MONITOR_STATUS_BOOTING) {
+#if defined(__x86_64__)
+            cpu_relax();
+#else
             seL4_Yield();
+#endif
         }
     } while (status == PC_MONITOR_STATUS_BOOTING);
 
@@ -204,7 +217,7 @@ static void synchronise_issuers(void)
             /* Each issuer runs on a different core. Keep the wait local: an
              * seL4_Yield() would discard this MCS scheduling context's
              * remaining budget and contaminate the following measurement. */
-            __asm__ volatile("yield" ::: "memory");
+            cpu_relax();
         }
     }
 }
@@ -281,7 +294,7 @@ static void benchmark(void)
     run_rounds(WARMUP_ROUNDS);
     synchronise_issuers();
 
-    uint64_t started_at = time_ns();
+    uint64_t started_at = id == 0 ? time_ns() : 0;
     synchronise_issuers();
     run_rounds(SAMPLE_ROUNDS);
     synchronise_issuers();
