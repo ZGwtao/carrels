@@ -2,3 +2,5 @@ pyenv
 build
 *.cache
 .vscode
+*.pyc
+plot/
