@@ -103,11 +103,11 @@
         "zig-overlay": "zig-overlay"
       },
       "locked": {
-        "lastModified": 1795585450,
-        "narHash": "sha256-jfbYdNvipsck59XDI/4DdEFbt4hZ7oCeo/4CYab5srU=",
+        "lastModified": 1796118691,
+        "narHash": "sha256-vqkI7QIUXpDMAFNA+sIyNZwgpfH+5YmB5DuKgJ4J1bE=",
         "owner": "au-ts",
         "repo": "microkit_sdf_gen",
-        "rev": "6b3280beaf0213a9cd37a81d3b2ef8488d6d2116",
+        "rev": "78dccbdb103f38d9c8563aefd33919940cecda16",
         "type": "github"
       },
       "original": {

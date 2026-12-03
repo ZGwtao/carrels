@@ -1,0 +1,3 @@
+$(eval $(call addlib,benchramfsgate))
+
+BENCHRAMFSGATE_SRCS-y += $(BENCHRAMFSGATE_BASE)/gate.c
