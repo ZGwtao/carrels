@@ -66,6 +66,10 @@ SDDF_CUSTOM_LIBC := 1
 SDDF_LIBC_INCLUDE := $(SDDF)/include/sddf/util/custom_libc
 include $(SDDF)/util/util.mk
 include $(SDDF)/drivers/timer/$(TIMER_DRIV_DIR)/timer_driver.mk
+ifeq ($(MICROKIT_BOARD),qemu_virt_aarch64)
+# The passive timer driver's SIMD timeout scan fails on SMP AArch64 QEMU.
+timer/timer_driver.o: CFLAGS += -mgeneral-regs-only
+endif
 include $(SDDF)/drivers/serial/$(UART_DRIV_DIR)/serial_driver.mk
 include $(SDDF)/serial/components/serial_components.mk
 include $(SDDF)/libco/libco.mk
