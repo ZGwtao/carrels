@@ -72,42 +72,47 @@ static void load_payload(void)
     }
 }
 
-static void request_deployment(void)
+static microkit_msginfo request_deployment(void)
 {
+    microkit_msginfo info;
+
     microkit_mr_set(0, PC_MONITOR_CALL_DEPLOY_TO_PROTOCON);
     microkit_mr_set(1, BENCH_PROTOCON_ID);
     microkit_mr_set(2, 0);
     microkit_mr_set(3, 0);
 
-    microkit_msginfo info = microkit_ppcall(MONITOR_CHANNEL, microkit_msginfo_new(0, 4));
-    if (microkit_msginfo_get_label(info) != MON_NO_ERROR) {
-        sddf_printf("UKF_BOOT_PD|ERROR|deploy-request\n");
-        microkit_internal_crash(-1);
-    }
+    info = microkit_ppcall(MONITOR_CHANNEL, microkit_msginfo_new(0, 4));
+
+    return info;
 }
 
-static void wait_for_deployment(void)
+static bool deployment_succeeded(seL4_Word error, uint32_t count, uint32_t mask)
 {
-    for (;;) {
+    return error == MON_NO_ERROR && count == 1 && mask == 1;
+}
+
+static void wait_for_deployment(microkit_msginfo info)
+{
+    seL4_Word error;
+    uint32_t deployed_count;
+    uint32_t protocon_mask;
+
+    error = microkit_msginfo_get_label(info);
+
+    while (error == MON_DEPLOY_IN_PROGRESS) {
         wait_for_monitor();
 
         microkit_mr_set(0, PC_MONITOR_CALL_DEPLOY_RESULT);
-        microkit_msginfo info = microkit_ppcall(MONITOR_CHANNEL, microkit_msginfo_new(0, 1));
-        seL4_Word error = microkit_msginfo_get_label(info);
+        info = microkit_ppcall(MONITOR_CHANNEL, microkit_msginfo_new(0, 1));
+        error = microkit_msginfo_get_label(info);
+    }
 
-        if (error == MON_DEPLOY_IN_PROGRESS) {
-            continue;
-        }
+    deployed_count = (uint32_t)microkit_mr_get(PC_DEPLOY_RESULT_DEPLOYED_COUNT);
+    protocon_mask = (uint32_t)microkit_mr_get(PC_DEPLOY_RESULT_PROTOCON_MASK);
 
-        uint32_t deployed_count = (uint32_t)microkit_mr_get(PC_DEPLOY_RESULT_DEPLOYED_COUNT);
-        uint32_t protocon_mask = (uint32_t)microkit_mr_get(PC_DEPLOY_RESULT_PROTOCON_MASK);
-
-        if (error != MON_NO_ERROR || deployed_count != 1 || protocon_mask != 1) {
-            sddf_printf("UKF_BOOT_PD|ERROR|deploy-result|error=%lu\n", error);
-            microkit_internal_crash(-1);
-        }
-
-        return;
+    if (!deployment_succeeded(error, deployed_count, protocon_mask)) {
+        sddf_printf("UKF_BOOT_PD|ERROR|deploy-result|error=%lu\n", error);
+        microkit_internal_crash(-1);
     }
 }
 
@@ -127,8 +132,23 @@ static bool protocon_is_running(void)
 
 static void wait_for_reclamation(void)
 {
+    microkit_msginfo info;
+    seL4_Word error;
+    seL4_Word reclaimed;
+
     while (protocon_is_running()) {
         wait_for_monitor();
+    }
+
+    microkit_mr_set(0, PC_MONITOR_CALL_RECLAIM_PROTOCONS);
+    microkit_mr_set(1, 1U << BENCH_PROTOCON_ID);
+    info = microkit_ppcall(MONITOR_CHANNEL, microkit_msginfo_new(0, 2));
+    error = microkit_msginfo_get_label(info);
+    reclaimed = microkit_mr_get(0);
+
+    if (error != MON_NO_ERROR || reclaimed != 1U) {
+        sddf_printf("UKF_BOOT_PD|ERROR|reclaim\n");
+        microkit_internal_crash(-1);
     }
 }
 
@@ -223,12 +243,14 @@ static void report_statistics(void)
 
 static void benchmark_run(void)
 {
+    microkit_msginfo info;
+
     initialise_ramfs();
     load_payload();
 
     for (size_t i = 0; i < BOOT_COUNT; i++) {
-        request_deployment();
-        wait_for_deployment();
+        info = request_deployment();
+        wait_for_deployment(info);
         wait_for_reclamation();
 
         boot_samples[i] = read_boot_latency();

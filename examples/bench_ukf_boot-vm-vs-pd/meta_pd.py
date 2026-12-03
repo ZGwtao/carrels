@@ -120,6 +120,8 @@ def create_container_infra(sdf: SDF, count: int):
         "container_monitor",
         "monitor.elf",
         priority=64,
+        passive=True,
+        fpu=False,
         stack_size=0x10000,
         delegatee=True,
     )
@@ -187,7 +189,12 @@ def connect_network_clients(sdf: SDF, network, protocons):
     return copiers
 
 
-def generate(sdf_path: str, output_dir: str, dtb: Optional[DeviceTree], count: int):
+def generate(
+    sdf_path: str,
+    output_dir: str,
+    dtb: Optional[DeviceTree],
+    count: int,
+):
     serial_node, timer_node, ethernet_node = device_nodes(dtb)
     timer = create_timer(sdf, timer_node)
     serial = create_serial(sdf, serial_node)
@@ -217,6 +224,7 @@ def generate(sdf_path: str, output_dir: str, dtb: Optional[DeviceTree], count: i
         network.add_acl_rule(protocon, network_tx, True, True)
     assert network.serialise_config(output_dir)
     assert sdf.gensvc(output_dir)
+    engine.serialise_requester_config(output_dir)
 
     shutil.copyfile("ramfs_server.elf", "monitor_fs.elf")
     shutil.copyfile("ramfs_server.elf", "issuer_fs.elf")

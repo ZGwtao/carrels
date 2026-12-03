@@ -30,10 +30,6 @@ CFLAGS += \
 
 include $(ROOT)/mk/components.mk
 
-# Benchmark components use the sDDF serial virtualiser for output. Avoid the
-# debug library, whose polling Microkit console path perturbs lifecycle timing.
-LIBS := -lmicrokit -Tmicrokit.ld libsddf_util.a
-
 METAPROGRAM := $(BENCH_DIR)/meta_pd.py
 LAYOUT_ARGS := \
 	--vm-layout $(PROTOCON_VM_LAYOUT) \
@@ -57,6 +53,7 @@ PATCH_STAMP := .patched
 issuer.o: $(BENCH_DIR)/issuer.c
 	$(CC) -c $(PC_CFLAGS) $(CFLAGS) $< -o $@
 
+benchmark_issuer.elf: LIBS := -lmicrokit -Tmicrokit.ld libsddf_util.a
 benchmark_issuer.elf: issuer.o $(PC_FS_HELPERS_OBJ) pc/util/pico_vfs.o \
 		$(PC_LIBMICROKITCO_OBJ) pc/$(PC_LIBTRUSTEDLO_OBJ) libsddf_util.a
 	$(LD) $(LDFLAGS) -L$(BOARD_DIR)/lib $^ $(LIBS) -o $@
@@ -74,7 +71,8 @@ unikraft.img: unikraft.elf $(BENCH_DIR)/unikraft.mf $(CARRELS)/tools/service-hel
 	$(PYTHON) $(CARRELS)/tools/service-helper.py \
 		--mf $(BENCH_DIR)/unikraft.mf --elf $< -o $@
 
-$(INFRA_IMAGES) $(BENCH_IMAGES): libsddf_util.a
+$(INFRA_IMAGES): libsddf_util_debug.a
+$(BENCH_IMAGES): libsddf_util.a
 
 $(SYSTEM_FILE): $(METAPROGRAM) $(INFRA_IMAGES) $(DTB)
 ifneq ($(strip $(DTS)),)
@@ -123,6 +121,7 @@ $(PATCH_STAMP): $(RAMFS_PHASE2_STAMP) $(INFRA_IMAGES)
 	$(OBJCOPY) --update-section .net_virt_tx_config=net_virt_tx.data network_virt_tx.elf
 	$(OBJCOPY) --update-section .net_vswitch_config=net_vswitch.data network_vswitch.elf
 	$(OBJCOPY) --update-section .net_vswitch_orchestrator_config=net_vswitch_orchestrator.data monitor.elf
+	$(OBJCOPY) --update-section .monitor_requesters=container_monitor_requesters.data monitor.elf
 	$(OBJCOPY) --update-section .serial_client_config=serial_client_container_monitor.data monitor.elf
 	$(OBJCOPY) --update-section .fs_client_config=fs_client_container_monitor.data monitor.elf
 	$(OBJCOPY) --update-section .serial_client_config=serial_client_benchmark_issuer.data benchmark_issuer.elf
