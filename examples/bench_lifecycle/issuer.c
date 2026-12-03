@@ -87,6 +87,7 @@ static const char *profile_names[PC_PROFILE_COUNT] = {
     "monitor_deploy_total_cycles",
     "monitor_reclaim_total_cycles",
     "monitor_lifecycle_total_cycles",
+    "protocon_report",
 };
 
 static uint64_t time_ns(void)
@@ -113,58 +114,44 @@ static void initialise_ramfs(void)
     }
 }
 
-static void deploy(unsigned int pc_id)
+static microkit_msginfo deploy(unsigned int pc_id)
 {
     microkit_mr_set(0, PC_MONITOR_CALL_DEPLOY_TO_PROTOCON);
     microkit_mr_set(1, pc_id);
     microkit_mr_set(2, 0);
     microkit_mr_set(3, 0);
 
-    microkit_msginfo info = microkit_ppcall(
-        MONITOR_CHANNEL,
-        microkit_msginfo_new(0, 4)
-    );
-    if (microkit_msginfo_get_label(info) != MON_NO_ERROR) {
-        sddf_printf("BENCH|ERROR|deploy-request|pc=%u|error=%lu\n",
-                    pc_id,
-                    microkit_msginfo_get_label(info));
+    microkit_msginfo info = microkit_ppcall(MONITOR_CHANNEL, microkit_msginfo_new(0, 4));
+    seL4_Word error = microkit_msginfo_get_label(info);
+
+    if (error != MON_NO_ERROR && error != MON_DEPLOY_IN_PROGRESS) {
+        sddf_printf("BENCH|ERROR|deploy-request|pc=%u|error=%lu\n", pc_id, error);
         microkit_internal_crash(-1);
     }
+
+    return info;
 }
 
-static void wait_for_deployment(unsigned int pc_id)
+static void wait_for_deployment(unsigned int pc_id, microkit_msginfo info)
 {
-    for (;;) {
+    if (microkit_msginfo_get_label(info) == MON_DEPLOY_IN_PROGRESS) {
         wait_for_monitor();
 
         microkit_mr_set(0, PC_MONITOR_CALL_DEPLOY_RESULT);
-        microkit_msginfo info = microkit_ppcall(
-            MONITOR_CHANNEL,
-            microkit_msginfo_new(0, 1)
-        );
-        seL4_Word error = microkit_msginfo_get_label(info);
+        info = microkit_ppcall(MONITOR_CHANNEL, microkit_msginfo_new(0, 1));
+    }
 
-        if (error == MON_DEPLOY_IN_PROGRESS) {
-            continue;
-        }
+    seL4_Word error = microkit_msginfo_get_label(info);
+    pc_deploy_result_t result = {
+        .requested_count = (uint32_t)microkit_mr_get(PC_DEPLOY_RESULT_REQUESTED_COUNT),
+        .deployed_count = (uint32_t)microkit_mr_get(PC_DEPLOY_RESULT_DEPLOYED_COUNT),
+        .protocon_mask = (uint32_t)microkit_mr_get(PC_DEPLOY_RESULT_PROTOCON_MASK),
+    };
 
-        pc_deploy_result_t result = {
-            .requested_count =
-                (uint32_t)microkit_mr_get(PC_DEPLOY_RESULT_REQUESTED_COUNT),
-            .deployed_count =
-                (uint32_t)microkit_mr_get(PC_DEPLOY_RESULT_DEPLOYED_COUNT),
-            .protocon_mask =
-                (uint32_t)microkit_mr_get(PC_DEPLOY_RESULT_PROTOCON_MASK),
-        };
-
-        if (error != MON_NO_ERROR || result.requested_count != 1 ||
-            result.deployed_count != 1 || result.protocon_mask != ((uint32_t)1U << pc_id)) {
-            sddf_printf("BENCH|ERROR|deploy-result|pc=%u|error=%lu\n",
-                        pc_id,
-                        error);
-            microkit_internal_crash(-1);
-        }
-        return;
+    if (error != MON_NO_ERROR || result.requested_count != 1 || result.deployed_count != 1 ||
+        result.protocon_mask != ((uint32_t)1U << pc_id)) {
+        sddf_printf("BENCH|ERROR|deploy-result|pc=%u|error=%lu\n", pc_id, error);
+        microkit_internal_crash(-1);
     }
 }
 
@@ -213,11 +200,11 @@ static void run_iteration(unsigned int pc_id, benchmark_sample_t *sample)
 #endif
     uint64_t start = time_ns();
 
-    deploy(pc_id);
+    microkit_msginfo deploy_info = deploy(pc_id);
 #if defined(BENCH_PROGRESS)
     sddf_printf("BENCH|progress=deploy-requested|pc=%u\n", pc_id);
 #endif
-    wait_for_deployment(pc_id);
+    wait_for_deployment(pc_id, deploy_info);
 
     uint64_t deployed = time_ns();
 #if defined(BENCH_PROGRESS)

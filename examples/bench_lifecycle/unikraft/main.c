@@ -3,16 +3,13 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-#include <microkit.h>
-
-#include "../../../include/carrels-user.h"
-
 int uk_app_main(void)
 {
-    microkit_mr_set(0, PC_MONITOR_CALL_TERMINATE);
-    (void)microkit_ppcall(15, microkit_msginfo_new(0, 1));
-
-    for (;;) {
-        __asm__ volatile("" ::: "memory");
-    }
+#if defined(__aarch64__)
+    __asm__ volatile(".inst 0x00000000");
+#elif defined(__x86_64__)
+    __asm__ volatile("ud2");
+#else
+#error "Unsupported architecture"
+#endif
 }
