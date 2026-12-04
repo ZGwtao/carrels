@@ -53,6 +53,9 @@ LIBS := --start-group -lmicrokit -Tmicrokit.ld libsddf_util.a --end-group
 
 include $(SDDF)/util/util.mk
 include $(SDDF)/drivers/timer/$(TIMER_DRIV_DIR)/timer_driver.mk
+# This standalone VM build does not include mk/components.mk.
+timer_driver.elf: LIBS := --start-group -lmicrokit -Tmicrokit.ld --end-group
+timer_driver.elf: libsddf_util_debug.a
 include $(SERIAL_COMPONENTS)/serial_components.mk
 include $(SDDF)/drivers/serial/$(UART_DRIV_DIR)/serial_driver.mk
 include $(NET_COMPONENTS)/network_components.mk

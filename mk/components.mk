@@ -66,6 +66,9 @@ SDDF_CUSTOM_LIBC := 1
 SDDF_LIBC_INCLUDE := $(SDDF)/include/sddf/util/custom_libc
 include $(SDDF)/util/util.mk
 include $(SDDF)/drivers/timer/$(TIMER_DRIV_DIR)/timer_driver.mk
+# The timer driver has no serial client, so its diagnostics use the Microkit console.
+timer_driver.elf: LIBS := -lmicrokit -Tmicrokit.ld
+timer_driver.elf: libsddf_util_debug.a
 ifeq ($(MICROKIT_BOARD),qemu_virt_aarch64)
 # The passive timer driver's SIMD timeout scan fails on SMP AArch64 QEMU.
 timer/timer_driver.o: CFLAGS += -mgeneral-regs-only
