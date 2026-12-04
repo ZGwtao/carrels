@@ -7,6 +7,7 @@
 #include <carrels-monitor.h>
 #include <libtrustedlo.h>
 #include <monitor/init/boot.h>
+#include <service/cache.h>
 
 seL4_MessageInfo_t monitor_main_handle_pccall(microkit_channel ch)
 {
@@ -95,6 +96,15 @@ seL4_MessageInfo_t monitor_main_handle_pccall(microkit_channel ch)
         break;
     case PC_MONITOR_CALL_RECLAIM_PROTOCONS:
         ret = monitor_call_reclaim_protocons(microkit_mr_get(1));
+        break;
+    case PC_MONITOR_CALL_CLEAR_SERVICE_CACHE:
+        if (ch != REQUESTER_PPC_CHANNEL_BASE) {
+            ret = microkit_msginfo_new(MON_INVALID_CALL, 0);
+            break;
+        }
+
+        svc_cache_clear(&svc_cache);
+        ret = microkit_msginfo_new(MON_NO_ERROR, 0);
         break;
     case PC_MONITOR_CALL_TERMINATE_EXT: {
         microkit_channel target_pd_id = seL4_GetMR(1);

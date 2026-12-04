@@ -295,9 +295,22 @@ static void load_image(const benchmark_case_t *benchmark)
     }
 }
 
+static void clear_service_cache(void)
+{
+    microkit_mr_set(0, PC_MONITOR_CALL_CLEAR_SERVICE_CACHE);
+    microkit_msginfo info = microkit_ppcall(MONITOR_CHANNEL, microkit_msginfo_new(0, 1));
+
+    if (microkit_msginfo_get_label(info) != MON_NO_ERROR) {
+        sddf_printf("BENCH|ERROR|clear-service-cache\n");
+        microkit_internal_crash(-1);
+    }
+}
+
 static void run_case(const benchmark_case_t *benchmark, benchmark_result_t *result)
 {
     load_image(benchmark);
+    /* Each application must build its own service cache in cold-start. */
+    clear_service_cache();
 
     for (unsigned int i = 0; i < COLD_START_COUNT; i++) {
         run_iteration(i % PROTOCON_COUNT, &result->cold_start[i]);

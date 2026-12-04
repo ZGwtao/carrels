@@ -25,6 +25,8 @@ typedef struct {
 
 extern svc_cache_desc_t svc_cache;
 
+void svc_cache_clear(svc_cache_desc_t *cache);
+
 const svc_cache_buf_t *svc_cache_find(const svc_cache_desc_t *cache,
                                       const svc_service_t *service);
 const svc_cache_buf_t *svc_cache_get_or_load(svc_cache_desc_t *cache,

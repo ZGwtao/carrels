@@ -10,6 +10,11 @@
 static uint8_t svc_cache_storage[SVC_CACHE_CAPACITY];
 svc_cache_desc_t svc_cache;
 
+void svc_cache_clear(svc_cache_desc_t *cache)
+{
+    memset(cache, 0, sizeof(*cache));
+}
+
 const svc_cache_buf_t *svc_cache_find(const svc_cache_desc_t *cache,
                                       const svc_service_t *service)
 {
