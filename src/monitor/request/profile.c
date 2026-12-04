@@ -7,9 +7,86 @@
 #include <string.h>
 
 #include <carrels-monitor.h>
+#include <monitor_vm_layout.h>
+#include <txloprofile.h>
 
 /* Each protocon has one lifecycle profiling context */
 pc_profile_context_t monitor_profile_contexts[PC_CHILD_PER_MONITOR_MAX_NUM];
+
+#if TXLO_PROFILE
+static bool monitor_profile_loader_marks_valid(const volatile txlo_profile_t *profile,
+                                               uint64_t terminated_at)
+{
+    if (profile->magic != TXLO_PROFILE_MAGIC ||
+        profile->marks[TXLO_MARK_BEGIN] == 0) {
+        return false;
+    }
+
+    for (unsigned int i = 1; i < TXLO_MARK_COUNT; i++) {
+        if (profile->marks[i] < profile->marks[i - 1] ||
+            profile->marks[i] > terminated_at) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+static void monitor_profile_record_loader(unsigned int pc_id, uint64_t terminated_at)
+{
+    pc_profile_context_t *context;
+    const volatile txlo_profile_t *profile;
+    uintptr_t program_base;
+    uintptr_t profile_addr;
+
+    context = monitor_profile_context(pc_id);
+    program_base = monitor_vm_region_base(&monitor_vm_layout.loader_program, pc_id);
+    profile_addr = program_base + monitor_vm_layout.loader_program.size;
+    profile_addr -= sizeof(txlo_profile_t);
+    profile = (const volatile txlo_profile_t *)profile_addr;
+
+    if (!monitor_profile_loader_marks_valid(profile, terminated_at)) {
+        TSLDR_DBG_PRINT(PROGNAME "Invalid loader profile: magic=%lx begin=%lu "
+                        "context=%lu payload=%lu ready=%lu end=%lu\n",
+                        profile->magic,
+                        profile->marks[TXLO_MARK_BEGIN],
+                        profile->marks[TXLO_MARK_CONTEXT],
+                        profile->marks[TXLO_MARK_PAYLOAD],
+                        profile->marks[TXLO_MARK_READY],
+                        terminated_at);
+        return;
+    }
+
+    context->metrics[PC_PROFILE_LOADER_VALIDATE] =
+        profile->marks[TXLO_MARK_VALIDATED] - profile->marks[TXLO_MARK_BEGIN];
+    context->metrics[PC_PROFILE_LOADER_CONTEXT_PARSE] =
+        profile->marks[TXLO_MARK_CONTEXT_PARSED] - profile->marks[TXLO_MARK_VALIDATED];
+    context->metrics[PC_PROFILE_LOADER_CONTEXT_RECONCILE] =
+        profile->marks[TXLO_MARK_CONTEXT_RECONCILED] - profile->marks[TXLO_MARK_CONTEXT_PARSED];
+    context->metrics[PC_PROFILE_LOADER_CONTEXT_POPULATE] =
+        profile->marks[TXLO_MARK_CONTEXT_POPULATED] - profile->marks[TXLO_MARK_CONTEXT_RECONCILED];
+    context->metrics[PC_PROFILE_LOADER_CONTEXT_REVOKE] =
+        profile->marks[TXLO_MARK_CONTEXT_REVOKED] - profile->marks[TXLO_MARK_CONTEXT_POPULATED];
+    context->metrics[PC_PROFILE_LOADER_CONTEXT_RESTORE] =
+        profile->marks[TXLO_MARK_CONTEXT_RESTORED] - profile->marks[TXLO_MARK_CONTEXT_REVOKED];
+    context->metrics[PC_PROFILE_LOADER_CONTEXT_DEPRIVILEGE] =
+        profile->marks[TXLO_MARK_CONTEXT] - profile->marks[TXLO_MARK_CONTEXT_RESTORED];
+    context->metrics[PC_PROFILE_LOADER_CONTEXT] =
+        profile->marks[TXLO_MARK_CONTEXT] - profile->marks[TXLO_MARK_VALIDATED];
+    context->metrics[PC_PROFILE_LOADER_PAYLOAD] =
+        profile->marks[TXLO_MARK_PAYLOAD] - profile->marks[TXLO_MARK_CONTEXT];
+    context->metrics[PC_PROFILE_LOADER_SYMBOLS] =
+        profile->marks[TXLO_MARK_SYMBOLS] - profile->marks[TXLO_MARK_PAYLOAD];
+    context->metrics[PC_PROFILE_LOADER_TRAMPOLINE] =
+        profile->marks[TXLO_MARK_TRAMPOLINE] - profile->marks[TXLO_MARK_SYMBOLS];
+    context->metrics[PC_PROFILE_LOADER_FINALIZE] =
+        profile->marks[TXLO_MARK_READY] - profile->marks[TXLO_MARK_TRAMPOLINE];
+    context->metrics[PC_PROFILE_LOADER_TOTAL] =
+        profile->marks[TXLO_MARK_READY] - profile->marks[TXLO_MARK_BEGIN];
+    context->metrics[PC_PROFILE_LOADER_TO_TERMINATE] =
+        terminated_at - profile->marks[TXLO_MARK_READY];
+}
+#endif
 
 void monitor_profile_begin_deploy(unsigned int pc_id, uint64_t started_at)
 {
@@ -43,6 +120,9 @@ void monitor_profile_mark_terminate(unsigned int pc_id)
     context->terminate_received_at = monitor_profile_counter();
     context->metrics[PC_PROFILE_RUNNING_TO_TERMINATE] =
         context->terminate_received_at - context->protocon_started_at;
+#if TXLO_PROFILE
+    monitor_profile_record_loader(pc_id, context->terminate_received_at);
+#endif
     context->state = PC_PROFILE_STATE_RECLAIMING;
 }
 

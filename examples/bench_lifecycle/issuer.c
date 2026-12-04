@@ -88,6 +88,20 @@ static const char *profile_names[PC_PROFILE_COUNT] = {
     "monitor_reclaim_total_cycles",
     "monitor_lifecycle_total_cycles",
     "protocon_report",
+    "loader_validate_cycles",
+    "loader_context_parse_cycles",
+    "loader_context_reconcile_cycles",
+    "loader_context_populate_cycles",
+    "loader_context_revoke_cycles",
+    "loader_context_restore_cycles",
+    "loader_context_deprivilege_cycles",
+    "loader_context_cycles",
+    "loader_payload_cycles",
+    "loader_symbols_cycles",
+    "loader_trampoline_cycles",
+    "loader_finalize_cycles",
+    "loader_total_cycles",
+    "loader_to_terminate_cycles",
 };
 
 static uint64_t time_ns(void)
@@ -241,6 +255,12 @@ static void run_iteration(unsigned int pc_id, benchmark_sample_t *sample)
                     (unsigned int)state);
         microkit_internal_crash(-1);
     }
+#if TXLO_PROFILE && defined(BENCH_REQUIRE_LOADER_CYCLES)
+    if (sample->profile_cycles[PC_PROFILE_LOADER_TOTAL] == 0) {
+        sddf_printf("BENCH|ERROR|loader-profile|pc=%u\n", pc_id);
+        microkit_internal_crash(-1);
+    }
+#endif
 #if defined(BENCH_PROGRESS)
     sddf_printf("BENCH|progress=iteration-complete|pc=%u|generation=%lu\n",
                 pc_id,
@@ -343,27 +363,29 @@ static void report_series(const benchmark_case_t *benchmark,
 static void report_case(const benchmark_case_t *benchmark,
                         const benchmark_result_t *result)
 {
-    uint64_t deploy_samples[SAMPLE_COUNT];
-    uint64_t reclaim_samples[SAMPLE_COUNT];
-    uint64_t profile_samples[PC_PROFILE_COUNT][SAMPLE_COUNT];
+    uint64_t samples[SAMPLE_COUNT];
 
     report_series(benchmark, "cold-start", result->cold_start, COLD_START_COUNT);
     report_series(benchmark, "steady-state", result->steady_state, SAMPLE_COUNT);
 
     for (unsigned int i = 0; i < SAMPLE_COUNT; i++) {
-        deploy_samples[i] = result->steady_state[i].deploy_ns;
-        reclaim_samples[i] = result->steady_state[i].reclaim_ns;
-        for (unsigned int metric = 0; metric < PC_PROFILE_COUNT; ++metric) {
-            profile_samples[metric][i] = result->steady_state[i].profile_cycles[metric];
-        }
+        samples[i] = result->steady_state[i].deploy_ns;
     }
+    report_samples(benchmark->name, "deploy_ns", samples, SAMPLE_COUNT);
 
-    report_samples(benchmark->name, "deploy_ns", deploy_samples, SAMPLE_COUNT);
-    report_samples(benchmark->name, "reclaim_ns", reclaim_samples, SAMPLE_COUNT);
+    for (unsigned int i = 0; i < SAMPLE_COUNT; i++) {
+        samples[i] = result->steady_state[i].reclaim_ns;
+    }
+    report_samples(benchmark->name, "reclaim_ns", samples, SAMPLE_COUNT);
+
     for (unsigned int metric = 0; metric < PC_PROFILE_COUNT; ++metric) {
+        for (unsigned int i = 0; i < SAMPLE_COUNT; i++) {
+            samples[i] = result->steady_state[i].profile_cycles[metric];
+        }
+
         report_samples(benchmark->name,
                        profile_names[metric],
-                       profile_samples[metric],
+                       samples,
                        SAMPLE_COUNT);
     }
 }
