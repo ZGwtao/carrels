@@ -285,6 +285,12 @@ static void sort_samples(uint64_t *samples, unsigned int count)
 static void report_samples(const char *app, const char *metric,
                            uint64_t *samples, unsigned int count)
 {
+    uint64_t sum = 0;
+
+    for (unsigned int i = 0; i < count; i++) {
+        sum += samples[i];
+    }
+
     sort_samples(samples, count);
     uint64_t median = count % 2 == 0
         ? (samples[count / 2 - 1] + samples[count / 2]) / 2
@@ -294,14 +300,15 @@ static void report_samples(const char *app, const char *metric,
 
     sddf_printf("BENCH|app=%s|series=steady-state|metric=%s|samples=%u|"
                 "min=%lu|median=%lu|"
-                "p95=%lu|p99=%lu\n",
+                "p95=%lu|p99=%lu|mean=%lu\n",
                 app,
                 metric,
                 count,
                 samples[0],
                 median,
                 samples[p95],
-                samples[p99]);
+                samples[p99],
+                sum / count);
 }
 
 static void load_image(const benchmark_case_t *benchmark)
