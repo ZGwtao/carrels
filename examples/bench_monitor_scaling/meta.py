@@ -33,8 +33,8 @@ REQUESTER_CONFIG_MAGIC = 0x43505251
 RAMFS_GATE_MAGIC = 0x52465347
 RAMFS_START_CHANNEL = 18
 RAMFS_GATE_CHANNEL = 4
-MONITOR_MAX_REQUESTERS = 4
-REQUESTER_PAYLOAD_BASE = 0x07000000
+MONITOR_MAX_REQUESTERS = 8
+REQUESTER_PAYLOAD_BASE = 0x61000000
 REQUESTER_PAYLOAD_CAPACITY = 0x00800000
 REQUESTER_REGION_STRIDE = 0x01800000
 
@@ -46,15 +46,13 @@ def add_pds(sdf: SDF, *pds: PD) -> None:
 
 def device_nodes(dtb: Optional[DeviceTree]):
     if dtb is None:
-        return None, None, None
+        return None, None
 
     serial = dtb.node(board.serial)
     timer = dtb.node(board.timer)
-    ethernet = dtb.node(board.ethernet)
     assert serial is not None
     assert timer is not None
-    assert ethernet is not None
-    return serial, timer, ethernet
+    return serial, timer
 
 
 def create_timer(sdf: SDF, node):
@@ -75,46 +73,19 @@ def create_timer(sdf: SDF, node):
 def create_serial(sdf: SDF, node):
     driver = PD("serial_driver", "serial_driver.elf", priority=100, cpu=0)
     virt_tx = PD("serial_virt_tx", "serial_virt_tx.elf", priority=99, cpu=0)
-    virt_rx = PD("serial_virt_rx", "serial_virt_rx.elf", priority=99, cpu=0)
-    system = Sddf.Serial(sdf, node, driver, virt_tx, virt_rx=virt_rx)
+    system = Sddf.Serial(sdf, node, driver, virt_tx)
 
     if board.arch == SDF.Arch.X86_64:
         driver.add_ioport(IoPort(0x3F8, 8, 0))
         driver.add_irq(IrqIoapic(ioapic_id=0, pin=4, vector=0, id=1))
 
-    add_pds(sdf, driver, virt_tx, virt_rx)
+    add_pds(sdf, driver, virt_tx)
     return system
 
 
-def create_network(sdf: SDF, node, orchestrator: PD):
-    driver = PD("ethernet_driver", "eth_driver.elf", priority=101, cpu=0,
-                budget=100, period=400)
-
-    if board.arch == SDF.Arch.X86_64:
-        rings = MR(sdf, "hw_net_rings", 0x10000, paddr=0x7A000000)
-        registers = MR(sdf, "virtio_net_regs", 0x4000, paddr=0xFE000000)
-        sdf.add_mr(rings)
-        sdf.add_mr(registers)
-        driver.add_map(MAP(rings, 0x70000000, "rw"))
-        driver.add_map(MAP(registers, 0x60000000, "rw", cached=False))
-        driver.add_irq(IrqIoapic(ioapic_id=0, pin=11, vector=1, id=16))
-        driver.add_ioport(IoPort(0xCF8, 4, 1))
-        driver.add_ioport(IoPort(0xCFC, 4, 2))
-
-    virt_tx = PD("net_virt_tx", "network_virt_tx.elf", priority=100,
-                 cpu=0, budget=20000)
-    virt_rx = PD("net_virt_rx", "network_virt_rx.elf", priority=99, cpu=0)
-    vswitch = PD("net_vswitch", "network_vswitch.elf", priority=98, cpu=0)
-    system = Sddf.Net(sdf, node, driver, virt_tx, virt_rx,
-                      vswitch=vswitch, vswitch_orchestrator=orchestrator)
-    add_pds(sdf, driver, virt_tx, virt_rx, vswitch)
-    return system, virt_tx
-
-
 def create_monitor(index: int, cpu: int, fpu: bool) -> PD:
-    # Cross-core PPC to an x86 passive Monitor stalls with the current SDK.
     return PD(f"container_monitor{index}", f"monitor{index}.elf",
-              priority=64, cpu=cpu, passive=board.arch != SDF.Arch.X86_64,
+              priority=64, cpu=cpu, passive=True,
               fpu=fpu, stack_size=0x10000, delegatee=True)
 
 
@@ -141,7 +112,7 @@ def create_engines(sdf: SDF, mode: str, monitors: list[PD],
     if mode == "centralised":
         engine = CarrelsContainerEngine(
             sdf, monitors[0], issuers[0], layout_txlo, layout_monitor,
-            len(protocons), PROTOCON_HEAP_SIZE)
+            len(protocons), PROTOCON_HEAP_SIZE, MONITOR_MAX_REQUESTERS)
         engine.setup_boot_regions()
         for index, issuer in enumerate(issuers):
             engine.connect_orchestrator(index, issuer, payload)
@@ -152,7 +123,8 @@ def create_engines(sdf: SDF, mode: str, monitors: list[PD],
         for index in range(core_count):
             engine = CarrelsContainerEngine(
                 sdf, monitors[index], issuers[index], layout_txlo,
-                layout_monitor, PROTOCONS_PER_CORE, PROTOCON_HEAP_SIZE)
+                layout_monitor, PROTOCONS_PER_CORE, PROTOCON_HEAP_SIZE,
+                MONITOR_MAX_REQUESTERS)
             engine.setup_boot_regions()
             engine.connect_orchestrator(application_mr=payload)
             first = index * PROTOCONS_PER_CORE
@@ -179,23 +151,10 @@ def create_ramfs(sdf: SDF, clients: list[PD], prefix: str,
     return filesystems
 
 
-def connect_network_clients(sdf: SDF, network, protocons: list[PD]):
-    copiers = []
-
-    for index, protocon in enumerate(protocons):
-        copier = PD(f"protocon{index}_net_copier", f"network_copy{index}.elf",
-                    priority=97, cpu=index // PROTOCONS_PER_CORE, budget=20000)
-        network.add_client_with_copier(protocon, copier,
-                                       vswitch=True, optional=True)
-        sdf.add_pd(copier)
-        copiers.append(copier)
-
-    return copiers
-
-
 def write_topology(output_dir: str, mode: str, monitor_count: int,
                    protocon_count: int, core_count: int) -> None:
     output = Path(output_dir)
+    capacity = 32 if board.arch == SDF.Arch.X86_64 else 16
 
     for monitor in range(monitor_count):
         if mode == "centralised":
@@ -203,8 +162,8 @@ def write_topology(output_dir: str, mode: str, monitor_count: int,
                      for index in range(protocon_count)]
         else:
             cores = [monitor] * PROTOCONS_PER_CORE
-        cores.extend([0] * (16 - len(cores)))
-        data = struct.pack("<III16B", MONITOR_TOPOLOGY_MAGIC,
+        cores.extend([0] * (capacity - len(cores)))
+        data = struct.pack(f"<III{capacity}B", MONITOR_TOPOLOGY_MAGIC,
                            protocon_count if mode == "centralised"
                            else PROTOCONS_PER_CORE, core_count, *cores)
         Path(output, f"monitor_topology{monitor}.data").write_bytes(data)
@@ -235,7 +194,7 @@ def write_requester_configs(output_dir: str, mode: str,
             else:
                 requesters.extend((0, 0))
 
-        data = struct.pack("<II8Q", REQUESTER_CONFIG_MAGIC,
+        data = struct.pack(f"<II{2 * MONITOR_MAX_REQUESTERS}Q", REQUESTER_CONFIG_MAGIC,
                            requester_count, *requesters)
         Path(output, f"monitor_requesters{monitor}.data").write_bytes(data)
 
@@ -243,10 +202,13 @@ def write_requester_configs(output_dir: str, mode: str,
 def generate(sdf_path: str, output_dir: str, dtb: Optional[DeviceTree],
              mode: str, core_count: int, protocons_per_core: int,
              monitor_fpu: bool):
-    global PROTOCONS_PER_CORE
+    global PROTOCONS_PER_CORE, MONITOR_MAX_REQUESTERS, REQUESTER_PAYLOAD_BASE
     PROTOCONS_PER_CORE = protocons_per_core
+    MONITOR_MAX_REQUESTERS = 8 if board.arch == SDF.Arch.X86_64 else 4
+    REQUESTER_PAYLOAD_BASE = (0x61000000 if board.arch == SDF.Arch.X86_64
+                              else 0x07000000)
 
-    serial_node, timer_node, ethernet_node = device_nodes(dtb)
+    serial_node, timer_node = device_nodes(dtb)
     sdf = SDF(board.arch, board.paddr_top)
     protocon_count = core_count * PROTOCONS_PER_CORE
     monitor_count = 1 if mode == "centralised" else core_count
@@ -268,8 +230,6 @@ def generate(sdf_path: str, output_dir: str, dtb: Optional[DeviceTree],
 
     timer = create_timer(sdf, timer_node)
     serial = create_serial(sdf, serial_node)
-    network, network_tx = create_network(sdf, ethernet_node, monitors[0])
-    copiers = connect_network_clients(sdf, network, protocons)
 
     # Keep each Monitor and its filesystem backend on the same core. Storage
     # traffic is therefore local in both the cold-cache and measured paths.
@@ -305,17 +265,11 @@ def generate(sdf_path: str, output_dir: str, dtb: Optional[DeviceTree],
     assert serial.serialise_config(output_dir)
     assert timer.connect()
     assert timer.serialise_config(output_dir)
-    assert network.connect()
-    for protocon in protocons:
-        network.add_acl_rule(protocon, network_tx, True, True)
-    assert network.serialise_config(output_dir)
     assert sdf.gensvc(output_dir)
 
     shutil.copyfile("ramfs_server.elf", "monitor0_fs.elf")
     for index in range(1, monitor_count):
         shutil.copyfile("ramfs_server.elf", f"monitor{index}_fs.elf")
-    for index, _ in enumerate(copiers):
-        shutil.copyfile("network_copy.elf", f"network_copy{index}.elf")
 
     write_topology(output_dir, mode, monitor_count, protocon_count, core_count)
     write_ramfs_gate_configs(output_dir, mode, monitor_count)
@@ -346,12 +300,16 @@ if __name__ == "__main__":
     parser.add_argument("--monitor-vm-layout", required=True)
     parser.add_argument("--mode", required=True,
                         choices=("centralised", "distributed"))
-    parser.add_argument("--cores", required=True, type=int, choices=range(1, 5))
+    parser.add_argument("--cores", required=True, type=int)
     parser.add_argument("--protocons-per-core", type=int, default=4)
     parser.add_argument("--monitor-fpu", action="store_true")
     args = parser.parse_args()
 
     board = next(item for item in boards if item.name == args.board)
+    max_cores = 8 if board.arch == SDF.Arch.X86_64 else 4
+    if not 1 <= args.cores <= max_cores:
+        parser.error(f"--cores must be in the range 1..{max_cores}")
+
     layout_txlo = VSpace.load(args.vm_layout, "libtrustedlo_vm_layout")
     layout_monitor = VSpace.load(args.monitor_vm_layout, "monitor_vm_layout")
 

@@ -14,24 +14,31 @@ export MICROKIT_BOARD ?= $(DEFAULT_MICROKIT_BOARD)
 export MICROKIT_CONFIG ?= smp-benchmark
 export BENCH_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 BENCH_CORES ?= 2
+BENCH_PAYLOAD_SPIN_ITERATIONS ?= 0
+BENCH_MONITOR_FPU ?= 0
 PROTOCONS_PER_CORE ?= 4
 ifeq ($(MICROKIT_BOARD),x86_64_generic)
 X86_BOARD ?= qemu_virt_x86
-BENCH_MONITOR_FPU ?= 1
+MAX_BENCH_CORES := 8
 else
-BENCH_MONITOR_FPU ?= 0
+MAX_BENCH_CORES := 4
 endif
 
-ifeq ($(filter $(BENCH_CORES),1 2 3 4),)
-$(error BENCH_CORES must be one of: 1 2 3 4)
+ifeq ($(filter $(BENCH_CORES),$(shell seq 1 $(MAX_BENCH_CORES))),)
+$(error BENCH_CORES must be between 1 and $(MAX_BENCH_CORES))
 endif
 
+ifneq ($(BENCH_PAYLOAD_SPIN_ITERATIONS),0)
+SPIN_VARIANT := -spin$(BENCH_PAYLOAD_SPIN_ITERATIONS)
+endif
 ifeq ($(MICROKIT_BOARD),x86_64_generic)
+# The FPU choice changes linked code; use separate build trees.
+X86_BUILD_VARIANT := cores$(BENCH_CORES)-fpu$(BENCH_MONITOR_FPU)$(SPIN_VARIANT)
 export BUILD_ROOT ?= \
-	$(BENCH_DIR)/build/$(MICROKIT_BOARD)/$(X86_BOARD)/$(MICROKIT_CONFIG)/cores$(BENCH_CORES)
+	$(BENCH_DIR)/build/$(MICROKIT_BOARD)/$(X86_BOARD)/$(MICROKIT_CONFIG)/$(X86_BUILD_VARIANT)
 else
 export BUILD_ROOT ?= \
-	$(BENCH_DIR)/build/$(MICROKIT_BOARD)/$(MICROKIT_CONFIG)/cores$(BENCH_CORES)
+	$(BENCH_DIR)/build/$(MICROKIT_BOARD)/$(MICROKIT_CONFIG)/cores$(BENCH_CORES)$(SPIN_VARIANT)
 endif
 
 MODES := centralised distributed
@@ -60,6 +67,7 @@ $(BUILD_ROOT)/%/Makefile: scaling.mk Makefile
 	echo "BENCH_CORES := $(BENCH_CORES)" >> $@
 	echo "PROTOCONS_PER_CORE := $(PROTOCONS_PER_CORE)" >> $@
 	echo "BENCH_MONITOR_FPU := $(BENCH_MONITOR_FPU)" >> $@
+	echo "BENCH_PAYLOAD_SPIN_ITERATIONS := $(BENCH_PAYLOAD_SPIN_ITERATIONS)" >> $@
 	echo "MONITOR_MODE := $*" >> $@
 	cat scaling.mk >> $@
 

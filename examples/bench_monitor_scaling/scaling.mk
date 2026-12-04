@@ -4,13 +4,8 @@
 SUPPORTED_BOARDS := qemu_virt_aarch64 x86_64_generic maaxboard
 PROTOCONS_PER_CORE ?= 4
 PROTOCON_COUNT := $(shell expr $(BENCH_CORES) \* $(PROTOCONS_PER_CORE))
-CORE_IDS_1 := 0
-CORE_IDS_2 := 0 1
-CORE_IDS_3 := 0 1 2
-CORE_IDS_4 := 0 1 2 3
-CORE_IDS := $(CORE_IDS_$(BENCH_CORES))
+CORE_IDS := $(shell seq 0 $$(($(BENCH_CORES) - 1)))
 MONITOR_IDS := $(if $(filter distributed,$(MONITOR_MODE)),$(CORE_IDS),0)
-PROTOCON_IDS := $(shell seq 0 $$(($(PROTOCON_COUNT) - 1)))
 
 UK_ON_MK_DIR := $(CARRELS)/dep/uk-on-mk
 CONTAINER_DIR := $(BENCH_DIR)
@@ -26,9 +21,8 @@ ifeq ($(MICROKIT_BOARD),x86_64_generic)
 X86_BOARD ?= qemu_virt_x86
 META_BOARD := $(X86_BOARD)
 endif
-# The SMP SDK image is built for four QEMU CPUs. BENCH_CORES selects how many
-# of those CPUs host an issuer and four Protocons.
-QEMU_CPUS := 4
+# BENCH_CORES selects the QEMU CPUs hosting an issuer and four Protocons.
+QEMU_CPUS := $(if $(filter x86_64_generic,$(MICROKIT_BOARD)),$(BENCH_CORES),4)
 COMPONENTS_VMM := 0
 
 BENCH_WARMUP_ROUNDS ?= 100
@@ -36,6 +30,14 @@ BENCH_SAMPLE_ROUNDS ?= 1000
 BENCH_BATCH_SIZE ?= 4
 BENCH_CONFIG_STAMP := \
 	.bench-config-$(BENCH_CORES)-$(BENCH_WARMUP_ROUNDS)-$(BENCH_SAMPLE_ROUNDS)-$(BENCH_BATCH_SIZE)
+ifeq ($(MICROKIT_BOARD),x86_64_generic)
+PC_LIBTRUSTEDLO_CFLAGS += -DDLG_MAX_DELEGATORS=32 -DDELEGATION_CNODE_ROOT_BASE=32
+CFLAGS += \
+	-DMONITOR_MAX_REQUESTERS=8 \
+	-DPC_CHILD_PER_MONITOR_MAX_NUM=32 \
+	-DDLG_MAX_DELEGATORS=32 \
+	-DDELEGATION_CNODE_ROOT_BASE=32
+endif
 CFLAGS += \
 	-DCARRELS_PROFILE \
 	-DISSUER_COUNT=$(BENCH_CORES) \
@@ -58,9 +60,7 @@ ISSUER_IMAGES := $(addsuffix .elf,$(addprefix benchmark_issuer,$(CORE_IDS)))
 
 INFRA_IMAGES := \
 	timer_driver.elf \
-	serial_driver.elf serial_virt_rx.elf serial_virt_tx.elf \
-	eth_driver.elf network_virt_rx.elf network_virt_tx.elf \
-	network_vswitch.elf network_copy.elf \
+	serial_driver.elf serial_virt_tx.elf \
 	monitor.elf protocon.elf trampoline.elf ramfs_server.elf \
 	$(MONITOR_IMAGES) $(ISSUER_IMAGES)
 
@@ -92,7 +92,8 @@ $(MONITOR_IMAGES): monitor.elf
 	cp $< $@
 
 nop-native.o: $(BENCH_DIR)/nop_native.c
-	$(CC) -c $(PC_CFLAGS) $(CFLAGS) $< -o $@
+	$(CC) -c $(PC_CFLAGS) $(CFLAGS) \
+		-DBENCH_PAYLOAD_SPIN_ITERATIONS=$(BENCH_PAYLOAD_SPIN_ITERATIONS) $< -o $@
 
 nop-native.elf: LIBS := -lmicrokit -Tmicrokit.ld libsddf_util.a
 nop-native.elf: nop-native.o pc/$(PC_LIBTRUSTEDLO_OBJ) libsddf_util.a
@@ -104,11 +105,6 @@ nop-native.img: nop-native.elf $(BENCH_DIR)/nop.mf $(CARRELS)/tools/service-help
 
 $(INFRA_IMAGES): libsddf_util_debug.a
 $(PAYLOAD_IMAGES): libsddf_util.a
-
-# The board-specific Ethernet ELF is an intermediate prerequisite of
-# eth_driver.elf and its component makefile does not express this archive
-# dependency. Keep parallel first builds deterministic.
-eth_driver_virtio.elf eth_driver_imx.elf: libsddf_util.a
 
 $(SYSTEM_FILE): $(METAPROGRAM) $(INFRA_IMAGES) $(DTB)
 	PYTHONPATH=$(META_PYTHONPATH) $(PYTHON) -B $(METAPROGRAM) \
@@ -159,16 +155,7 @@ $(PATCH_STAMP): $(RAMFS_PHASE2_STAMP) $(INFRA_IMAGES)
 	$(OBJCOPY) --update-section .device_resources=serial_driver_device_resources.data serial_driver.elf
 	$(OBJCOPY) --update-section .serial_driver_config=serial_driver_config.data serial_driver.elf
 	$(OBJCOPY) --update-section .serial_virt_tx_config=serial_virt_tx.data serial_virt_tx.elf
-	$(OBJCOPY) --update-section .serial_virt_rx_config=serial_virt_rx.data serial_virt_rx.elf
-	$(OBJCOPY) --update-section .device_resources=ethernet_driver_device_resources.data eth_driver.elf
-	$(OBJCOPY) --update-section .net_driver_config=net_driver.data eth_driver.elf
-	$(OBJCOPY) --update-section .net_virt_rx_config=net_virt_rx.data network_virt_rx.elf
-	$(OBJCOPY) --update-section .net_virt_tx_config=net_virt_tx.data network_virt_tx.elf
-	$(OBJCOPY) --update-section .net_vswitch_config=net_vswitch.data network_vswitch.elf
 	$(foreach monitor,$(MONITOR_IDS),$(call patch_monitor,$(monitor)))
-	$(OBJCOPY) --update-section .net_vswitch_orchestrator_config=net_vswitch_orchestrator.data monitor0.elf
-	$(foreach monitor,$(filter-out 0,$(MONITOR_IDS)),\
-		$(OBJCOPY) --update-section .net_vswitch_orchestrator_config=net_vswitch_orchestrator.data monitor$(monitor).elf;)
 	$(foreach issuer,$(CORE_IDS),\
 		$(OBJCOPY) --update-section .serial_client_config=serial_client_benchmark_issuer$(issuer).data benchmark_issuer$(issuer).elf; \
 		$(OBJCOPY) --update-section .timer_client_config=timer_client_benchmark_issuer$(issuer).data benchmark_issuer$(issuer).elf;)
@@ -178,12 +165,6 @@ $(PATCH_STAMP): $(RAMFS_PHASE2_STAMP) $(INFRA_IMAGES)
 		$(OBJCOPY) --update-section .timer_client_config=timer_client_monitor$(monitor)_fs.data monitor$(monitor)_fs.elf;)
 	$(foreach monitor,$(filter-out $(lastword $(MONITOR_IDS)),$(MONITOR_IDS)),\
 		$(OBJCOPY) --update-section .bench_ramfs_gate=monitor$(monitor)_fs_start.data monitor$(monitor)_fs.elf;)
-	@for i in $(PROTOCON_IDS); do \
-		cp network_copy.elf network_copy$$i.elf; \
-		$(OBJCOPY) --update-section \
-			.net_copy_config=net_copy_protocon$${i}_net_copier.data \
-			network_copy$$i.elf; \
-	done
 	touch $@
 
 $(IMAGE_FILE) $(REPORT_FILE): $(SYSTEM_FILE) $(PATCH_STAMP)
