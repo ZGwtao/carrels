@@ -119,7 +119,7 @@ def create_container_infra(sdf: SDF, count: int):
         "monitor.elf",
         priority=64,
         passive=True,
-        fpu=board.arch == SDF.Arch.X86_64,
+        fpu=False,
         stack_size=0x10000,
         delegatee=True,
     )

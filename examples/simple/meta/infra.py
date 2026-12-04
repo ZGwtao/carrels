@@ -39,6 +39,7 @@ class CarrelsContainerInfra:
             "monitor.elf",
             priority=64,
             stack_size=0x10000,
+            fpu=False,
             delegatee=True,
         )
 

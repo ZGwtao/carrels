@@ -113,13 +113,13 @@ def create_network(sdf: SDF, node, monitor: PD):
     return system, virt_tx
 
 
-def create_container_infra(sdf: SDF, count: int, monitor_fpu: bool):
+def create_container_infra(sdf: SDF, count: int):
     monitor = PD(
         "container_monitor",
         "monitor.elf",
         priority=64,
         passive=True,
-        fpu=monitor_fpu,
+        fpu=False,
         stack_size=0x10000,
         delegatee=True,
     )
@@ -192,12 +192,11 @@ def generate(
     output_dir: str,
     dtb: Optional[DeviceTree],
     count: int,
-    monitor_fpu: bool,
 ):
     serial_node, timer_node, ethernet_node = device_nodes(dtb)
     timer = create_timer(sdf, timer_node)
     serial = create_serial(sdf, serial_node)
-    engine, monitor, issuer, protocons = create_container_infra(sdf, count, monitor_fpu)
+    engine, monitor, issuer, protocons = create_container_infra(sdf, count)
     network, network_tx = create_network(sdf, ethernet_node, monitor)
     copiers = connect_network_clients(sdf, network, protocons)
     monitor_fs, issuer_fs = create_ramfs(sdf, monitor, issuer)
@@ -271,5 +270,4 @@ if __name__ == "__main__":
             parser.error("--dtb is required for non-x86 boards")
         dtb = DeviceTree(Path(args.dtb).read_bytes())
 
-    monitor_fpu = board.arch == SDF.Arch.X86_64
-    generate(args.sdf, args.output, dtb, args.protocon_count, monitor_fpu)
+    generate(args.sdf, args.output, dtb, args.protocon_count)

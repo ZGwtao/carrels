@@ -23,14 +23,17 @@ PC_CFLAGS := \
 	-I$(PC_BUILD_DIR_GEN) \
 	-I$(PC_TSLDR_BUILD_DIR_GEN)
 
-ifeq ($(ARCH),aarch64)
-ifneq ($(BENCH_MONITOR_FPU),1)
-# The AArch64 Monitor has fpu=false; all code linked into it must use general registers.
+BENCH_MONITOR_FPU ?= 0
+
+ifeq ($(BENCH_MONITOR_FPU),0)
+# A Monitor with fpu=false must not execute SIMD instructions.
 PC_MONITOR_NO_FPU_CFLAGS := -mgeneral-regs-only -fno-vectorize -fno-slp-vectorize
 
 PC_MONITOR_CFLAGS 		+= $(PC_MONITOR_NO_FPU_CFLAGS)
 PC_LIBTRUSTEDLO_CFLAGS 	+= $(PC_MONITOR_NO_FPU_CFLAGS)
-PC_LIBMICROKITCO_MONITOR_CFLAGS := $(PC_MONITOR_NO_FPU_CFLAGS) -DLIBCO_AARCH64_GENERAL_REGS_ONLY
+PC_LIBMICROKITCO_MONITOR_CFLAGS := $(PC_MONITOR_NO_FPU_CFLAGS)
+ifeq ($(ARCH),aarch64)
+PC_LIBMICROKITCO_MONITOR_CFLAGS += -DLIBCO_AARCH64_GENERAL_REGS_ONLY
 endif
 endif
 
