@@ -8,7 +8,9 @@
 
 #include <microkit.h>
 
+#ifndef MONITOR_MAX_REQUESTERS
 #define MONITOR_MAX_REQUESTERS 4
+#endif
 
 #ifndef PC_CHILD_PER_MONITOR_MAX_NUM
 #define PC_CHILD_PER_MONITOR_MAX_NUM 16

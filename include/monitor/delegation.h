@@ -9,7 +9,9 @@
 #include <stddef.h>
 #include <string.h>
 
+#ifndef DLG_MAX_DELEGATORS
 #define DLG_MAX_DELEGATORS 16
+#endif
 #define DLG_HEADER_SIZE 16
 #define DLG_RESOURCE_SIZE sizeof(dlg_resource_t)
 #define DLG_DELEGATOR_HEADER_SIZE sizeof(dlg_delegator_t)

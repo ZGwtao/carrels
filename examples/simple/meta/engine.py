@@ -21,6 +21,7 @@ REQUESTER_PAYLOAD_CAPACITY = 0x00800000
 REQUESTER_REGION_STRIDE = 0x01800000
 MONITOR_TXLO_BASE = 0x06000000
 MONITOR_TRAMPOLINE_BASE = 0x06800000
+EXTENDED_MONITOR_TXLO_BASE = 0x60000000
 REQUESTER_TXLO_BASE = 0x04000000
 REQUESTER_TRAMPOLINE_BASE = 0x06000000
 REQUESTER_APPLICATION_BASE = 0x0B000000
@@ -38,9 +39,12 @@ class CarrelsContainerEngine:
         layout_monitor: VSpace,
         cid_limit: int,
         uk_heap_size: int = 0x4000000,
+        max_requesters: int = MAX_REQUESTERS,
     ):
-        if cid_limit <= 0 or cid_limit > 16:
+        if cid_limit <= 0 or cid_limit > 32:
             raise ValueError("Invalid cid_limit given")
+        if max_requesters <= 0 or max_requesters > 8:
+            raise ValueError("Invalid max_requesters given")
         if uk_heap_size <= 0 or uk_heap_size % 0x1000 != 0:
             raise ValueError("Unikraft heap size must be a positive multiple of 4 KiB")
 
@@ -50,6 +54,7 @@ class CarrelsContainerEngine:
         self.layout_txlo = layout_txlo
         self.layout_monitor = layout_monitor
         self.cid_limit = cid_limit
+        self.max_requesters = max_requesters
         self.uk_heap_size = uk_heap_size
         self._free_cids: set[int] = set(range(cid_limit))
         self._client_cids: dict[PD, int] = {}
@@ -204,15 +209,21 @@ class CarrelsContainerEngine:
         if requester_index != len(self._requester_payloads):
             raise ValueError("Monitor requesters must be connected in index order")
 
-        if requester_index >= MAX_REQUESTERS:
-            raise ValueError(f"Only {MAX_REQUESTERS} Monitor requesters are supported")
+        if requester_index >= self.max_requesters:
+            raise ValueError(f"Only {self.max_requesters} Monitor requesters are supported")
 
         requester = self.orchestrator if orchestrator is None else orchestrator
         prefix = f"{self.engine.name}/{requester.name}/"
         monitor_offset = requester_index * REQUESTER_REGION_STRIDE
-        payload_start = REQUESTER_PAYLOAD_BASE + monitor_offset
-        txlo_start = MONITOR_TXLO_BASE + monitor_offset
-        trampoline_start = MONITOR_TRAMPOLINE_BASE + monitor_offset
+
+        if self.max_requesters > MAX_REQUESTERS:
+            txlo_start = EXTENDED_MONITOR_TXLO_BASE + monitor_offset
+            trampoline_start = txlo_start + 0x800000
+            payload_start = trampoline_start + 0x800000
+        else:
+            txlo_start = MONITOR_TXLO_BASE + monitor_offset
+            trampoline_start = MONITOR_TRAMPOLINE_BASE + monitor_offset
+            payload_start = REQUESTER_PAYLOAD_BASE + monitor_offset
 
         image_txlo = MR(self.sdf, prefix + "txlo", 0x800000)
         image_trampoline = MR(self.sdf, prefix + "trampoline", 0x800000)
@@ -267,9 +278,9 @@ class CarrelsContainerEngine:
         for payload_start, payload_capacity in self._requester_payloads:
             values.extend((payload_start, payload_capacity))
 
-        unused_requesters = MAX_REQUESTERS - len(self._requester_payloads)
+        unused_requesters = self.max_requesters - len(self._requester_payloads)
         values.extend((0, 0) * unused_requesters)
-        data = struct.pack("<II8Q", REQUESTER_CONFIG_MAGIC,
+        data = struct.pack(f"<II{2 * self.max_requesters}Q", REQUESTER_CONFIG_MAGIC,
                            len(self._requester_payloads), *values)
         output = Path(output_dir, f"{self.engine.name}_requesters.data")
         output.write_bytes(data)
