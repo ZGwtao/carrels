@@ -34,8 +34,8 @@ def validate_manifest(path: Path) -> list[dict]:
         raise ValueError("Top-level key must be 'service'")
 
     services = manifest["service"]
-    if not services or not isinstance(services, list):
-        raise ValueError("'service' must be a non-empty array")
+    if not isinstance(services, list):
+        raise ValueError("'service' must be an array")
 
     for idx, s in enumerate(services):
         if (
