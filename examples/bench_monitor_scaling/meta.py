@@ -6,7 +6,9 @@ import importlib
 import shutil
 import struct
 import sys
+from dataclasses import dataclass
 from pathlib import Path
+from runpy import run_path
 from typing import Optional
 
 from sdfgen import DeviceTree, LionsOs, Sddf, SystemDescription
@@ -35,7 +37,6 @@ RAMFS_START_CHANNEL = 18
 RAMFS_GATE_CHANNEL = 4
 MONITOR_MAX_REQUESTERS = 8
 REQUESTER_PAYLOAD_BASE = 0x61000000
-REQUESTER_PAYLOAD_CAPACITY = 0x00800000
 REQUESTER_REGION_STRIDE = 0x01800000
 
 
@@ -104,9 +105,26 @@ def create_protocons(protocon_count: int) -> list[PD]:
     ]
 
 
+@dataclass(frozen=True)
+class ApplicationMemory:
+    image_size: int
+    program_size: int
+
+
+def configure_protocon_memory(engine, protocons, memory, output_dir):
+    for protocon in protocons:
+        engine.add_client(
+            protocon, image_size=memory.image_size,
+            program_size=memory.program_size,
+        )
+
+    capacity = 32 if board.arch == SDF.Arch.X86_64 else 16
+    engine.serialise_pd_memory_config(output_dir, capacity)
+
+
 def create_engines(sdf: SDF, mode: str, monitors: list[PD],
                    issuers: list[PD], protocons: list[PD], payload: MR,
-                   core_count: int):
+                   core_count: int, memory: ApplicationMemory, output_dir: str):
     engines = []
 
     if mode == "centralised":
@@ -116,8 +134,7 @@ def create_engines(sdf: SDF, mode: str, monitors: list[PD],
         engine.setup_boot_regions()
         for index, issuer in enumerate(issuers):
             engine.connect_orchestrator(index, issuer, payload)
-        for protocon in protocons:
-            engine.add_client(protocon)
+        configure_protocon_memory(engine, protocons, memory, output_dir)
         engines.append(engine)
     else:
         for index in range(core_count):
@@ -128,8 +145,8 @@ def create_engines(sdf: SDF, mode: str, monitors: list[PD],
             engine.setup_boot_regions()
             engine.connect_orchestrator(application_mr=payload)
             first = index * PROTOCONS_PER_CORE
-            for protocon in protocons[first:first + PROTOCONS_PER_CORE]:
-                engine.add_client(protocon)
+            local_protocons = protocons[first:first + PROTOCONS_PER_CORE]
+            configure_protocon_memory(engine, local_protocons, memory, output_dir)
             engines.append(engine)
 
     return engines
@@ -180,7 +197,8 @@ def write_ramfs_gate_configs(output_dir: str, mode: str,
 
 
 def write_requester_configs(output_dir: str, mode: str,
-                            monitor_count: int, core_count: int) -> None:
+                            monitor_count: int, core_count: int,
+                            payload_capacity: int) -> None:
     output = Path(output_dir)
 
     for monitor in range(monitor_count):
@@ -190,7 +208,7 @@ def write_requester_configs(output_dir: str, mode: str,
             if requester < requester_count:
                 payload_start = (REQUESTER_PAYLOAD_BASE +
                                  requester * REQUESTER_REGION_STRIDE)
-                requesters.extend((payload_start, REQUESTER_PAYLOAD_CAPACITY))
+                requesters.extend((payload_start, payload_capacity))
             else:
                 requesters.extend((0, 0))
 
@@ -201,7 +219,7 @@ def write_requester_configs(output_dir: str, mode: str,
 
 def generate(sdf_path: str, output_dir: str, dtb: Optional[DeviceTree],
              mode: str, core_count: int, protocons_per_core: int,
-             monitor_fpu: bool):
+             monitor_fpu: bool, memory: ApplicationMemory):
     global PROTOCONS_PER_CORE, MONITOR_MAX_REQUESTERS, REQUESTER_PAYLOAD_BASE
     PROTOCONS_PER_CORE = protocons_per_core
     MONITOR_MAX_REQUESTERS = 8 if board.arch == SDF.Arch.X86_64 else 4
@@ -217,7 +235,7 @@ def generate(sdf_path: str, output_dir: str, dtb: Optional[DeviceTree],
                 for index in range(monitor_count)]
     issuers = [create_issuer(index) for index in range(core_count)]
     protocons = create_protocons(protocon_count)
-    payload = MR(sdf, "benchmark_payload", 0x800000)
+    payload = MR(sdf, "benchmark_payload", memory.image_size)
     barrier = MR(sdf, "benchmark_barrier", 0x1000)
 
     add_pds(sdf, *monitors, *issuers)
@@ -226,7 +244,8 @@ def generate(sdf_path: str, output_dir: str, dtb: Optional[DeviceTree],
     for issuer in issuers:
         issuer.add_map(MAP(barrier, 0x0C000000, "rw", cached=True))
 
-    create_engines(sdf, mode, monitors, issuers, protocons, payload, core_count)
+    create_engines(sdf, mode, monitors, issuers, protocons, payload,
+                   core_count, memory, output_dir)
 
     timer = create_timer(sdf, timer_node)
     serial = create_serial(sdf, serial_node)
@@ -273,7 +292,8 @@ def generate(sdf_path: str, output_dir: str, dtb: Optional[DeviceTree],
 
     write_topology(output_dir, mode, monitor_count, protocon_count, core_count)
     write_ramfs_gate_configs(output_dir, mode, monitor_count)
-    write_requester_configs(output_dir, mode, monitor_count, core_count)
+    write_requester_configs(output_dir, mode, monitor_count, core_count,
+                            payload.size)
     Path(output_dir, sdf_path).write_text(sdf.render())
 
 
@@ -303,6 +323,8 @@ if __name__ == "__main__":
     parser.add_argument("--cores", required=True, type=int)
     parser.add_argument("--protocons-per-core", type=int, default=4)
     parser.add_argument("--monitor-fpu", action="store_true")
+    parser.add_argument("--application-tier", choices=("small", "medium", "large"),
+                        default="small")
     args = parser.parse_args()
 
     board = next(item for item in boards if item.name == args.board)
@@ -312,6 +334,8 @@ if __name__ == "__main__":
 
     layout_txlo = VSpace.load(args.vm_layout, "libtrustedlo_vm_layout")
     layout_monitor = VSpace.load(args.monitor_vm_layout, "monitor_vm_layout")
+    tiers = run_path(args.vm_layout)["APPLICATION_TIERS"]
+    memory = ApplicationMemory(*tiers[args.application_tier])
 
     dtb = None
     if board.arch != SDF.Arch.X86_64:
@@ -320,4 +344,4 @@ if __name__ == "__main__":
         dtb = DeviceTree(Path(args.dtb).read_bytes())
 
     generate(args.sdf, args.output, dtb, args.mode, args.cores,
-             args.protocons_per_core, args.monitor_fpu)
+             args.protocons_per_core, args.monitor_fpu, memory)

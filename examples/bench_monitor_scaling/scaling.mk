@@ -3,6 +3,7 @@
 
 SUPPORTED_BOARDS := qemu_virt_aarch64 x86_64_generic maaxboard
 PROTOCONS_PER_CORE ?= 4
+APPLICATION_TIER ?= small
 PROTOCON_COUNT := $(shell expr $(BENCH_CORES) \* $(PROTOCONS_PER_CORE))
 CORE_IDS := $(shell seq 0 $$(($(BENCH_CORES) - 1)))
 MONITOR_IDS := $(if $(filter distributed,$(MONITOR_MODE)),$(CORE_IDS),0)
@@ -29,7 +30,7 @@ BENCH_WARMUP_ROUNDS ?= 100
 BENCH_SAMPLE_ROUNDS ?= 1000
 BENCH_BATCH_SIZE ?= 4
 BENCH_CONFIG_STAMP := \
-	.bench-config-$(BENCH_CORES)-$(BENCH_WARMUP_ROUNDS)-$(BENCH_SAMPLE_ROUNDS)-$(BENCH_BATCH_SIZE)
+	.bench-config-$(BENCH_CORES)-$(APPLICATION_TIER)-$(BENCH_WARMUP_ROUNDS)-$(BENCH_SAMPLE_ROUNDS)-$(BENCH_BATCH_SIZE)
 ifeq ($(MICROKIT_BOARD),x86_64_generic)
 PC_LIBTRUSTEDLO_CFLAGS += -DDLG_MAX_DELEGATORS=32 -DDELEGATION_CNODE_ROOT_BASE=32
 CFLAGS += \
@@ -106,12 +107,14 @@ nop-native.img: nop-native.elf $(BENCH_DIR)/nop.mf $(CARRELS)/tools/service-help
 $(INFRA_IMAGES): libsddf_util_debug.a
 $(PAYLOAD_IMAGES): libsddf_util.a
 
-$(SYSTEM_FILE): $(METAPROGRAM) $(CARRELS_INFRA_SOURCES) $(INFRA_IMAGES) $(DTB)
+$(SYSTEM_FILE): $(METAPROGRAM) $(CARRELS_INFRA_SOURCES) $(PROTOCON_VM_LAYOUT) \
+		$(PC_MONITOR_VM_LAYOUT) $(INFRA_IMAGES) $(DTB)
 	PYTHONPATH=$(META_PYTHONPATH) $(PYTHON) -B $(METAPROGRAM) \
 		--sddf $(SDDF) --board $(META_BOARD) $(if $(DTB),--dtb $(DTB)) \
 		--output . --sdf $@ --objcopy $(OBJCOPY) $(LAYOUT_ARGS) \
 		--mode $(MONITOR_MODE) --cores $(BENCH_CORES) \
 		--protocons-per-core $(PROTOCONS_PER_CORE) \
+		--application-tier $(APPLICATION_TIER) \
 		$(if $(filter 1,$(BENCH_MONITOR_FPU)),--monitor-fpu)
 
 $(RAMFS_PHASE1_STAMP): $(SYSTEM_FILE)
@@ -145,6 +148,7 @@ $(RAMFS_PHASE2_STAMP): $(RAMFS_PHASE1_STAMP) $(PAYLOAD_IMAGES)
 
 define patch_monitor
 	$(OBJCOPY) --update-section .monitor_topology=monitor_topology$(1).data monitor$(1).elf
+	$(OBJCOPY) --update-section .monitor_pd_memory=container_monitor$(1)_pd_memory.data monitor$(1).elf
 	$(OBJCOPY) --update-section .monitor_requesters=monitor_requesters$(1).data monitor$(1).elf
 	$(OBJCOPY) --update-section .serial_client_config=serial_client_container_monitor$(1).data monitor$(1).elf
 	$(OBJCOPY) --update-section .fs_client_config=fs_client_container_monitor$(1).data monitor$(1).elf;

@@ -16,6 +16,11 @@ export BENCH_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 BENCH_CORES ?= 2
 BENCH_PAYLOAD_SPIN_ITERATIONS ?= 0
 BENCH_MONITOR_FPU ?= 0
+# Select each Protocon's mapped image/program capacities at system generation.
+APPLICATION_TIER ?= small
+ifneq ($(filter $(APPLICATION_TIER),small medium large),$(APPLICATION_TIER))
+$(error APPLICATION_TIER must be small, medium, or large)
+endif
 PROTOCONS_PER_CORE ?= 4
 ifeq ($(MICROKIT_BOARD),x86_64_generic)
 X86_BOARD ?= qemu_virt_x86
@@ -35,10 +40,10 @@ ifeq ($(MICROKIT_BOARD),x86_64_generic)
 # The FPU choice changes linked code; use separate build trees.
 X86_BUILD_VARIANT := cores$(BENCH_CORES)-fpu$(BENCH_MONITOR_FPU)$(SPIN_VARIANT)
 export BUILD_ROOT ?= \
-	$(BENCH_DIR)/build/$(MICROKIT_BOARD)/$(X86_BOARD)/$(MICROKIT_CONFIG)/$(X86_BUILD_VARIANT)
+	$(BENCH_DIR)/build/$(MICROKIT_BOARD)/$(X86_BOARD)/$(MICROKIT_CONFIG)/$(X86_BUILD_VARIANT)-$(APPLICATION_TIER)
 else
 export BUILD_ROOT ?= \
-	$(BENCH_DIR)/build/$(MICROKIT_BOARD)/$(MICROKIT_CONFIG)/cores$(BENCH_CORES)$(SPIN_VARIANT)
+	$(BENCH_DIR)/build/$(MICROKIT_BOARD)/$(MICROKIT_CONFIG)/cores$(BENCH_CORES)$(SPIN_VARIANT)-$(APPLICATION_TIER)
 endif
 
 MODES := centralised distributed
@@ -67,6 +72,7 @@ $(BUILD_ROOT)/%/Makefile: scaling.mk Makefile
 	echo "BENCH_CORES := $(BENCH_CORES)" >> $@
 	echo "PROTOCONS_PER_CORE := $(PROTOCONS_PER_CORE)" >> $@
 	echo "BENCH_MONITOR_FPU := $(BENCH_MONITOR_FPU)" >> $@
+	echo "APPLICATION_TIER := $(APPLICATION_TIER)" >> $@
 	echo "BENCH_PAYLOAD_SPIN_ITERATIONS := $(BENCH_PAYLOAD_SPIN_ITERATIONS)" >> $@
 	echo "MONITOR_MODE := $*" >> $@
 	cat scaling.mk >> $@
