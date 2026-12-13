@@ -50,7 +50,7 @@ include $(ROOT)/mk/components.mk
 LIBS := -lmicrokit -Tmicrokit.ld libsddf_util_debug.a
 METAPROGRAM := $(BENCH_DIR)/meta.py
 SDFGEN_PYTHONPATH ?=
-META_PYTHONPATH := $(CARRELS)/examples/simple/meta$(if $(SDFGEN_PYTHONPATH),:$(SDFGEN_PYTHONPATH))
+META_PYTHONPATH := $(CARRELS)/components$(if $(SDFGEN_PYTHONPATH),:$(SDFGEN_PYTHONPATH))
 LAYOUT_ARGS := \
 	--vm-layout $(PROTOCON_VM_LAYOUT) \
 	--monitor-vm-layout $(CONTAINER_COMPONENT_DIR)/config/monitor_vm_layout.py
@@ -106,7 +106,7 @@ nop-native.img: nop-native.elf $(BENCH_DIR)/nop.mf $(CARRELS)/tools/service-help
 $(INFRA_IMAGES): libsddf_util_debug.a
 $(PAYLOAD_IMAGES): libsddf_util.a
 
-$(SYSTEM_FILE): $(METAPROGRAM) $(INFRA_IMAGES) $(DTB)
+$(SYSTEM_FILE): $(METAPROGRAM) $(CARRELS_INFRA_SOURCES) $(INFRA_IMAGES) $(DTB)
 	PYTHONPATH=$(META_PYTHONPATH) $(PYTHON) -B $(METAPROGRAM) \
 		--sddf $(SDDF) --board $(META_BOARD) $(if $(DTB),--dtb $(DTB)) \
 		--output . --sdf $@ --objcopy $(OBJCOPY) $(LAYOUT_ARGS) \

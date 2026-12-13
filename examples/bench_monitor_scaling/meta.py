@@ -11,8 +11,8 @@ from typing import Optional
 
 from sdfgen import DeviceTree, LionsOs, Sddf, SystemDescription
 
-from engine import CarrelsContainerEngine
-from vspace import VSpace
+from infra.engine import CarrelsContainerEngine
+from infra.vspace import VSpace
 
 
 SDF = SystemDescription

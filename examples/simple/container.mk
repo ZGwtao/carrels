@@ -135,15 +135,15 @@ LAYOUT_CMD := \
 	--monitor-vm-layout $(CONTAINER_COMPONENT_DIR)/config/monitor_vm_layout.py
 
 
-$(SYSTEM_FILE): $(METAPROGRAM) $(INFRA_IMAGES) $(DTB)
+$(SYSTEM_FILE): $(METAPROGRAM) $(CARRELS_INFRA_SOURCES) $(INFRA_IMAGES) $(DTB)
 ifneq ($(strip $(DTS)),)
-	$(PYTHON) -B \
+	PYTHONPATH=$(CARRELS)/components $(PYTHON) -B \
 	    $(METAPROGRAM) --sddf $(SDDF) --board $(META_BOARD) $(LAYOUT_CMD) \
 	    --dtb $(DTB) --output . --sdf $(SYSTEM_FILE) --objcopy $(OBJCOPY) \
 	    --protocon-count $(PROTOCON_COUNT) \
 	    --x86-device-profile $(X86_DEVICE_PROFILE) $(BLK_META_ARGS)
 else
-	$(PYTHON) -B \
+	PYTHONPATH=$(CARRELS)/components $(PYTHON) -B \
 	    $(METAPROGRAM) --sddf $(SDDF) --board $(META_BOARD) $(LAYOUT_CMD) \
 	    --output . --sdf $(SYSTEM_FILE) --objcopy $(OBJCOPY) \
 	    --protocon-count $(PROTOCON_COUNT) \

@@ -12,9 +12,9 @@ from dataclasses import dataclass
 from sdfgen import SystemDescription, Sddf, DeviceTree, LionsOs, Vmm
 from typing import Optional
 
-from elf import Elftools
-from vspace import VSpace
-from infra import CarrelsContainerInfra as Infra
+from infra.elf import Elftools
+from infra.vspace import VSpace
+from infra.infra import CarrelsContainerInfra as Infra
 
 
 SDF = SystemDescription

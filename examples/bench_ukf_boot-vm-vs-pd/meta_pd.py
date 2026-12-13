@@ -10,8 +10,8 @@ from typing import Optional
 
 from sdfgen import DeviceTree, LionsOs, Sddf, SystemDescription
 
-from engine import CarrelsContainerEngine
-from vspace import VSpace
+from infra.engine import CarrelsContainerEngine
+from infra.vspace import VSpace
 
 # Match the VM experiment's 8 MiB guest-memory allocation.  In the Protocon
 # configuration this region is exposed to Unikraft as its dynamic heap.

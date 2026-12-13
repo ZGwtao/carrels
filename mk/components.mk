@@ -8,6 +8,8 @@ ifeq ($(ARCH),aarch64)
 CFLAGS += -include $(CARRELS)/include/sddf-arch-compat.h
 endif
 
+CARRELS_INFRA_SOURCES := $(wildcard $(CARRELS)/components/infra/*.py)
+
 VSWITCH := $(SDDF)/examples/vswitch
 LIONSOS := $(CARRELS)/dep/lionsos
 ETHERNET_DRIVER := $(SDDF)/drivers/network/$(NET_DRIV_DIR)

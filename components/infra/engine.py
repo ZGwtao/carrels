@@ -7,7 +7,7 @@ import struct
 from pathlib import Path
 
 from sdfgen import SystemDescription as SDF
-from vspace import VSpace
+from .vspace import VSpace
 
 PD = SDF.ProtectionDomain
 MR = SDF.MemoryRegion

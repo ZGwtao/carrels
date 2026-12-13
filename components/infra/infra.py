@@ -3,9 +3,9 @@
 #
 # SPDX-License-Identifier: BSD-2-Clause
 
-from engine import CarrelsContainerEngine as Engine
+from .engine import CarrelsContainerEngine as Engine
 from sdfgen import SystemDescription as SDF
-from vspace import VSpace
+from .vspace import VSpace
 
 
 PD = SDF.ProtectionDomain

@@ -102,14 +102,14 @@ nop-unikraft.img: nop-unikraft.elf $(BENCH_DIR)/nop.mf $(CARRELS)/tools/service-
 
 $(INFRA_IMAGES) $(BENCH_IMAGES): libsddf_util.a
 
-$(SYSTEM_FILE): $(METAPROGRAM) $(INFRA_IMAGES) $(DTB)
+$(SYSTEM_FILE): $(METAPROGRAM) $(CARRELS_INFRA_SOURCES) $(INFRA_IMAGES) $(DTB)
 ifneq ($(strip $(DTS)),)
-	PYTHONPATH=$(CARRELS)/examples/simple/meta $(PYTHON) -B $(METAPROGRAM) \
+	PYTHONPATH=$(CARRELS)/components $(PYTHON) -B $(METAPROGRAM) \
 		--sddf $(SDDF) --board $(META_BOARD) --dtb $(DTB) \
 		--output . --sdf $@ --objcopy $(OBJCOPY) $(LAYOUT_ARGS) \
 		--protocon-count $(PROTOCON_COUNT)
 else
-	PYTHONPATH=$(CARRELS)/examples/simple/meta $(PYTHON) -B $(METAPROGRAM) \
+	PYTHONPATH=$(CARRELS)/components $(PYTHON) -B $(METAPROGRAM) \
 		--sddf $(SDDF) --board $(META_BOARD) \
 		--output . --sdf $@ --objcopy $(OBJCOPY) $(LAYOUT_ARGS) \
 		--protocon-count $(PROTOCON_COUNT)

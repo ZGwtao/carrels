@@ -33,9 +33,7 @@
 #define K8S_C_HELLO_FILE "c-hello.img"
 
 #define FNAME_BUF_SIZE 64
-uintptr_t shared1 = 0x4000000;
 uintptr_t shared2 = 0xb000000;
-uintptr_t shared3 = 0x6000000;
 
 __attribute__((__section__(".serial_client_config"))) serial_client_config_t serial_config;
 __attribute__((__section__(".fs_client_config"))) fs_client_config_t fs_config;
@@ -276,18 +274,6 @@ void orchestrator_prologue(void)
                 cri_c_hello_available ? "available" : "missing");
 
     TSLDR_DBG_PRINT(PROGNAME "(fs mount) finished fs initialisation\n");
-
-    pico_vfs_readfile2buf((void *)shared1, "protocon.elf", &err);
-    if (err != seL4_NoError) {
-        return;
-    }
-    TSLDR_DBG_PRINT(PROGNAME "Wrote proto-container's ELF file into memory\n");
-
-    pico_vfs_readfile2buf((void *)shared3, "trampoline.elf", &err);
-    if (err != seL4_NoError) {
-        return;
-    }
-    TSLDR_DBG_PRINT(PROGNAME "Wrote trampoline's ELF file into memory\n");
 
     shell_output(&shell, "orche@>$ \n");
     shell_print_help();

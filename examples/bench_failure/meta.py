@@ -10,8 +10,8 @@ from typing import Optional
 
 from sdfgen import DeviceTree, LionsOs, Sddf, SystemDescription
 
-from engine import CarrelsContainerEngine
-from vspace import VSpace
+from infra.engine import CarrelsContainerEngine
+from infra.vspace import VSpace
 
 PROTOCON_HEAP_SIZE = 0x1400000
 
