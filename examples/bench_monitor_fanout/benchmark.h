@@ -35,15 +35,18 @@
 #define SAMPLE_ROUNDS 100
 #endif
 
-/* Issuer startup and Monitor protocol helpers. */
+/* Shared startup and Monitor protocol used by both workload modes. */
 void benchmark_fail(const char *reason);
 uint64_t benchmark_time_now(void);
 microkit_msginfo benchmark_query(unsigned int monitor, seL4_Word operation);
 void benchmark_wait_for_monitors(void);
 void benchmark_load_payloads(void);
+void benchmark_prime_monitor(unsigned int monitor);
 microkit_msginfo benchmark_submit(unsigned int monitor);
 bool benchmark_collect(unsigned int monitor, uint32_t *mask);
 bool benchmark_reclaimed(unsigned int monitor, uint32_t mask);
+void benchmark_wait_for_event(uint64_t delay_ns);
+uint32_t benchmark_completion_events(void);
 
-/* Window workload entry point; runs in a cothread. */
+/* Implemented by the selected issuer workload; runs in a cothread. */
 void run_benchmark(void);

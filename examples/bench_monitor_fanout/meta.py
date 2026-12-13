@@ -182,7 +182,8 @@ def serialise_local_services(core, output):
 def generate(args, board, layouts):
     output = Path(args.output)
     sdf = SDF(board.arch, board.paddr_top)
-    shared_results = MR(sdf, "benchmark_results", 0x1000)
+    results_size = 0x100000 if args.mode == "load" else 0x1000
+    shared_results = MR(sdf, "benchmark_results", results_size)
     sdf.add_mr(shared_results)
     cores = []
     for cpu in range(args.cores):
@@ -219,6 +220,7 @@ def main():
     parser.add_argument("--monitor-vm-layout", required=True)
     parser.add_argument("--monitors", type=int, default=MAX_MONITORS)
     parser.add_argument("--cores", type=int, default=1)
+    parser.add_argument("--mode", choices=("window", "load"), default="window")
     args = parser.parse_args()
     if not 1 <= args.monitors <= MAX_MONITORS:
         parser.error("--monitors must be between 1 and 32")

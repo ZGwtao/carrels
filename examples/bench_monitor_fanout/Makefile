@@ -14,16 +14,29 @@ export BENCH_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 X86_BOARD ?= qemu_virt_x86
 MONITORS ?= 32
 CORES ?= 1
+MODE ?= window
 
 FANOUT_WINDOW ?= $(MONITORS)
 WARMUP_ROUNDS ?= 2
 SAMPLE_ROUNDS ?= 100
 
+# Offered arrivals per second per Monitor, with independent measurement windows.
+LOAD_RATES ?= 500,1000,1500,2000,2500,3000,3500,4000
+LOAD_WARMUP_MS ?= 500
+LOAD_MEASURE_MS ?= 5000
+LOAD_REPEATS ?= 3
+
+ifeq ($(filter $(MODE),window load),)
+$(error MODE must be window or load)
+endif
 ifneq ($(shell test $(FANOUT_WINDOW) -ge 1 -a $(FANOUT_WINDOW) -le $(MONITORS) && echo valid),valid)
 $(error FANOUT_WINDOW must be between 1 and MONITORS)
 endif
 
 BUILD_VARIANT := monitors$(MONITORS)-cores$(CORES)-window$(FANOUT_WINDOW)
+ifeq ($(MODE),load)
+BUILD_VARIANT := $(BUILD_VARIANT)-load
+endif
 BUILD_PLATFORM := $(MICROKIT_BOARD)/$(X86_BOARD)/$(MICROKIT_CONFIG)
 export BUILD_ROOT ?= $(BENCH_DIR)/build/$(BUILD_PLATFORM)/$(BUILD_VARIANT)
 
@@ -43,9 +56,14 @@ $(BUILD_ROOT)/Makefile: fanout.mk Makefile
 	echo "X86_BOARD := $(X86_BOARD)" >> $@
 	echo "MONITORS := $(MONITORS)" >> $@
 	echo "CORES := $(CORES)" >> $@
+	echo "MODE := $(MODE)" >> $@
 	echo "FANOUT_WINDOW := $(FANOUT_WINDOW)" >> $@
 	echo "WARMUP_ROUNDS := $(WARMUP_ROUNDS)" >> $@
 	echo "SAMPLE_ROUNDS := $(SAMPLE_ROUNDS)" >> $@
+	echo "LOAD_RATES := $(LOAD_RATES)" >> $@
+	echo "LOAD_WARMUP_MS := $(LOAD_WARMUP_MS)" >> $@
+	echo "LOAD_MEASURE_MS := $(LOAD_MEASURE_MS)" >> $@
+	echo "LOAD_REPEATS := $(LOAD_REPEATS)" >> $@
 	cat fanout.mk >> $@
 
 clean:

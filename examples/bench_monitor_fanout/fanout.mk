@@ -48,9 +48,20 @@ PAYLOAD_IMAGES := nop-native.img
 RAMFS_PHASE1_STAMP := .ramfs-phase1
 RAMFS_STAMPS := $(addprefix .ramfs-monitor,$(MONITOR_IDS))
 PATCH_STAMP := .patched
-BENCH_CONFIG_STAMP := .bench-config-$(WARMUP_ROUNDS)-$(SAMPLE_ROUNDS)
+BENCH_CONFIG_STAMP := .bench-config-$(MODE)-$(WARMUP_ROUNDS)-$(SAMPLE_ROUNDS)
+ifeq ($(MODE),load)
+ISSUER_SOURCE := $(BENCH_DIR)/issuer_load.c
+LOAD_OBJECTS := load_stats.o
+CFLAGS += -DBENCH_LOAD_MODE=1 \
+	-DLOAD_RATES='$(LOAD_RATES)' \
+	-DLOAD_WARMUP_MS=$(LOAD_WARMUP_MS) \
+	-DLOAD_MEASURE_MS=$(LOAD_MEASURE_MS) \
+	-DLOAD_REPEATS=$(LOAD_REPEATS)
+BENCH_CONFIG_STAMP := .bench-config-load-$(LOAD_RATES)-$(LOAD_WARMUP_MS)-$(LOAD_MEASURE_MS)-$(LOAD_REPEATS)
+else
 ISSUER_SOURCE := $(BENCH_DIR)/issuer.c
-ISSUER_HEADERS := $(BENCH_DIR)/benchmark.h
+endif
+ISSUER_HEADERS := $(BENCH_DIR)/benchmark.h $(BENCH_DIR)/load_stats.h
 QEMU_MEMORY_GB ?= 8
 
 $(BENCH_CONFIG_STAMP):
@@ -63,6 +74,9 @@ issuer%.o: $(ISSUER_SOURCE) $(ISSUER_HEADERS) $(BENCH_CONFIG_STAMP)
 benchmark%.o: $(BENCH_DIR)/benchmark.c $(ISSUER_HEADERS) $(BENCH_CONFIG_STAMP)
 	$(CC) -c $(PC_CFLAGS) $(CFLAGS) -DCORE_ID=$* $< -o $@
 
+load_stats.o: $(BENCH_DIR)/load_stats.c $(ISSUER_HEADERS) $(BENCH_CONFIG_STAMP)
+	$(CC) -c $(PC_CFLAGS) $(CFLAGS) $< -o $@
+
 completion_relay.o: $(BENCH_DIR)/completion_relay.c
 	$(CC) -c $(PC_CFLAGS) $(CFLAGS) $< -o $@
 
@@ -73,7 +87,7 @@ benchmark_payload.o: $(BENCH_DIR)/package_payload.S nop-native.img
 	$(CC) -c $(PC_CFLAGS) $(CFLAGS) \
 		-DBENCHMARK_PAYLOAD_PATH=\"$(abspath nop-native.img)\" $< -o $@
 
-benchmark_issuer%.elf: issuer%.o benchmark%.o benchmark_payload.o \
+benchmark_issuer%.elf: issuer%.o benchmark%.o benchmark_payload.o $(LOAD_OBJECTS) \
 		$(PC_LIBMICROKITCO_OBJ) pc/$(PC_LIBTRUSTEDLO_OBJ) libsddf_util.a
 	$(LD) $(LDFLAGS) -L$(BOARD_DIR)/lib $^ -lmicrokit -Tmicrokit.ld libsddf_util.a -o $@
 
@@ -117,7 +131,7 @@ $(SYSTEM_FILE): $(METAPROGRAM) $(CARRELS_INFRA_SOURCES) $(PROTOCON_VM_LAYOUT) \
 	PYTHONPATH=$(META_PYTHONPATH) $(PYTHON) -B $(METAPROGRAM) \
 		--sddf $(SDDF) --board $(X86_BOARD) \
 		--output . --sdf $@ $(LAYOUT_ARGS) \
-		--monitors $(MONITORS) --cores $(CORES)
+		--monitors $(MONITORS) --cores $(CORES) --mode $(MODE)
 
 $(RAMFS_PHASE1_STAMP): $(SYSTEM_FILE)
 	$(MICROKIT_TOOL) $(SYSTEM_FILE) --search-path $(BUILD_DIR) \

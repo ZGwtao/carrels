@@ -26,10 +26,15 @@ extern char benchmark_payload_end[];
 static serial_queue_handle_t serial_tx_queue;
 static co_control_t cothread_control;
 static char cothread_stacks[2][COTHREAD_STACK_SIZE];
+static volatile uint32_t completion_events;
 
 void benchmark_fail(const char *reason)
 {
+#ifdef BENCH_LOAD_MODE
+    sddf_printf("FANOUT_LOAD|ERROR|core=%u|reason=%s\n", CORE_ID, reason);
+#else
     sddf_printf("MONITOR_FANOUT|ERROR|core=%u|reason=%s\n", CORE_ID, reason);
+#endif
     microkit_internal_crash(-1);
 }
 
@@ -136,6 +141,37 @@ bool benchmark_reclaimed(unsigned int monitor, uint32_t mask)
     return ((uint32_t)microkit_mr_get(0) & mask) == 0;
 }
 
+void benchmark_prime_monitor(unsigned int monitor)
+{
+    uint32_t mask;
+    bool ready;
+
+    benchmark_submit(monitor);
+    for (;;) {
+        ready = benchmark_collect(monitor, &mask);
+        if (ready) {
+            break;
+        }
+
+        seL4_Yield();
+    }
+
+    while (!benchmark_reclaimed(monitor, mask)) {
+        seL4_Yield();
+    }
+}
+
+void benchmark_wait_for_event(uint64_t delay_ns)
+{
+    sddf_timer_set_timeout(timer_config.driver_id, delay_ns);
+    microkit_cothread_wait_on_channel(COMPLETION_CHANNEL);
+}
+
+uint32_t benchmark_completion_events(void)
+{
+    return completion_events;
+}
+
 void init(void)
 {
     microkit_cothread_ref_t worker;
@@ -163,6 +199,10 @@ void init(void)
 void notified(microkit_channel ch)
 {
     if (ch == COMPLETION_CHANNEL) {
+        completion_events++;
+    }
+
+    if (ch == COMPLETION_CHANNEL || ch == timer_config.driver_id) {
         microkit_cothread_recv_ntfn(COMPLETION_CHANNEL);
     }
 }
