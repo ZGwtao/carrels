@@ -265,8 +265,8 @@ class CarrelsContainerEngine:
             trampoline_start = MONITOR_TRAMPOLINE_BASE + monitor_offset
             payload_start = REQUESTER_PAYLOAD_BASE + monitor_offset
 
-        image_txlo = MR(self.sdf, prefix + "txlo", 0x800000)
-        image_trampoline = MR(self.sdf, prefix + "trampoline", 0x800000)
+        image_txlo = MR(self.sdf, prefix + "txlo", 0x40000)
+        image_trampoline = MR(self.sdf, prefix + "trampoline", 0x10000)
         image_application = application_mr
 
         if image_application is None:
