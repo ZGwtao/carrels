@@ -7,11 +7,14 @@
 #include <assert.h>
 #include <carrels-monitor.h>
 #include <libmicrokitco.h>
+#include <monitor/pd_memory.h>
 
 monitor_deploy_context_t deploy_contexts[MONITOR_MAX_REQUESTERS];
 static microkit_cothread_ref_t deploy_workers[MONITOR_MAX_REQUESTERS];
 
-static pc_monitor_error protocon_deploy_to_protocon(payload_info_t *info, uint32_t pc_id);
+static pc_monitor_error protocon_deploy_to_protocon(payload_info_t *info,
+                                                    uint32_t pc_id,
+                                                    uint64_t minimum_heap_size);
 static pc_monitor_error protocon_deploy_execute(payload_info_t *info, deploy_plan_t *plan);
 static inline pc_monitor_error protocon_deploy_plan_check(deploy_plan_t *plan);
 
@@ -169,6 +172,7 @@ static inline monitor_deploy_context_t *monitor_deploy_context(microkit_channel 
 
 static pc_monitor_error monitor_deploy_request_begin(microkit_channel ch,
                                                      uint32_t requested_count,
+                                                     uint64_t minimum_heap_size,
                                                      monitor_deploy_context_t **context_out)
 {
     monitor_deploy_context_t *context;
@@ -177,7 +181,6 @@ static pc_monitor_error monitor_deploy_request_begin(microkit_channel ch,
     microkit_channel requester_channel;
     bool payload_available;
     int requester;
-
     requester = monitor_requester_index(ch);
     context = monitor_deploy_context(ch);
     payload_available = monitor_requester_payload(requester,
@@ -200,6 +203,7 @@ static pc_monitor_error monitor_deploy_request_begin(microkit_channel ch,
         .requester_channel = requester_channel,
         .payload_start = payload_start,
         .payload_capacity = payload_capacity,
+        .minimum_heap_size = minimum_heap_size,
         .pending = true,
         .notify_completion = false,
     };
@@ -221,15 +225,28 @@ static inline uint64_t mktsymb_bundle_size(const mktsymb_header_t *header)
     return (uint64_t)(p - header->base);
 }
 
-static inline void
+static inline bool
 protocon_load_payload(uint32_t pc_id, uintptr_t dest, uintptr_t src, uint64_t elf_size)
 {
     const mktsymb_header_t *sym = &protocon_states[pc_id].sym_header;
     size_t previous_image_size = protocon_states[pc_id].loaded_image_size;
     uint64_t sym_size = mktsymb_bundle_size(sym);
     uint64_t sym_offset = sizeof(protocon_image_header_t);
-    uint64_t elf_offset = sym_offset + sym_size;
-    size_t image_size = elf_offset + elf_size;
+    monitor_pd_memory_entry_t memory = monitor_pd_memory_for(pc_id);
+    uint64_t elf_offset;
+    size_t image_size;
+
+    if (sym_offset > memory.image_size ||
+        sym_size > memory.image_size - sym_offset) {
+        return false;
+    }
+
+    elf_offset = sym_offset + sym_size;
+    if (elf_size > memory.image_size - elf_offset) {
+        return false;
+    }
+
+    image_size = elf_offset + elf_size;
 
     protocon_image_header_t *header = (protocon_image_header_t *)dest;
 
@@ -259,6 +276,7 @@ protocon_load_payload(uint32_t pc_id, uintptr_t dest, uintptr_t src, uint64_t el
                     sym_size,
                     elf_offset,
                     elf_size);
+    return true;
 }
 
 static inline pc_monitor_error monitor_check_deploy_num(seL4_Word num_req_pc)
@@ -317,7 +335,8 @@ static void monitor_deploy_one_request(monitor_deploy_context_t *context)
 
     if (request->targeted) {
         protocon_state_set_requester_channel(request->target_pc, request->requester_channel);
-        error = protocon_deploy_to_protocon(&payload_info, request->target_pc);
+        error = protocon_deploy_to_protocon(&payload_info, request->target_pc,
+                                            request->minimum_heap_size);
 
         if (error == MON_NO_ERROR) {
             monitor_deploy_result_record(context, request->target_pc);
@@ -331,6 +350,7 @@ static void monitor_deploy_one_request(monitor_deploy_context_t *context)
         monitor_deploy_result_complete(context, error);
     } else {
         service_manifest_parse(&payload_info, &service_request);
+        service_request.minimum_heap_size = request->minimum_heap_size;
         requester = monitor_requester_index(request->ppc_channel);
         preferred_core = requester >= 0 ? (uint8_t)requester : UINT8_MAX;
         error = plan_batch_deployment(&service_request,
@@ -438,7 +458,7 @@ static seL4_MessageInfo_t monitor_deploy_worker_run(monitor_deploy_context_t *co
     return microkit_msginfo_new(MON_DEPLOY_IN_PROGRESS, 0);
 }
 
-static inline void protocon_pre_instantiate(deploy_plan_t *plan, const payload_info_t *payload)
+static inline bool protocon_pre_instantiate(deploy_plan_t *plan, const payload_info_t *payload)
 {
     uintptr_t dest = monitor_vm_region_base(&monitor_vm_layout.container_image, plan->pc_id);
     plan->pc_base = dest;
@@ -447,10 +467,10 @@ static inline void protocon_pre_instantiate(deploy_plan_t *plan, const payload_i
     plan->pc_entry = (Elf64_Addr)(tsldr_vm_layout.loader_program.base);
     assert(plan->pc_entry == ((Elf64_Ehdr *)(__carrels_protocon_start))->e_entry);
 
-    protocon_load_payload(plan->pc_id,
-                          (uintptr_t)(plan->pc_base),
-                          (uintptr_t)(payload->header_payload),
-                          (uint64_t)(payload->elf_payload_size));
+    return protocon_load_payload(plan->pc_id,
+                                 (uintptr_t)(plan->pc_base),
+                                 (uintptr_t)(payload->header_payload),
+                                 (uint64_t)(payload->elf_payload_size));
 }
 
 static inline void protocon_init_txlo_info(const deploy_plan_t *plan)
@@ -476,6 +496,9 @@ static inline void protocon_init_txlo_context(const deploy_plan_t *plan)
     ctxt->txlo_monitor_init_field.child_id = plan->pc_id;
     ctxt->txlo_monitor_init_field.channel = (10 + 64 + 15);
     ctxt->txlo_monitor_init_field.call_id = PC_MONITOR_CALL_BACKUP_CONTEXT;
+    monitor_pd_memory_entry_t memory = monitor_pd_memory_for(plan->pc_id);
+    ctxt->container_image_size = memory.image_size;
+    ctxt->container_program_size = memory.program_size;
 }
 
 static inline void protocon_restart_loader(uint32_t pc_id, seL4_Word entry_point)
@@ -513,7 +536,9 @@ static inline void protocon_start(deploy_plan_t *plan)
     TSLDR_DBG_PRINT(PROGNAME "Started child PD at entrypoint address: %x\n", plan->pc_entry);
 }
 
-seL4_MessageInfo_t monitor_call_deploy_first_half(microkit_channel ch, seL4_Word num_req_pc)
+seL4_MessageInfo_t monitor_call_deploy_first_half(microkit_channel ch,
+                                                  seL4_Word num_req_pc,
+                                                  uint64_t minimum_heap_size)
 {
     monitor_deploy_context_t *context = NULL;
     pc_monitor_error err = monitor_check_deploy_num(num_req_pc);
@@ -521,7 +546,8 @@ seL4_MessageInfo_t monitor_call_deploy_first_half(microkit_channel ch, seL4_Word
         goto fh_exit;
     }
 
-    err = monitor_deploy_request_begin(ch, (uint32_t)num_req_pc, &context);
+    err = monitor_deploy_request_begin(ch, (uint32_t)num_req_pc,
+                                       minimum_heap_size, &context);
     if (err != MON_NO_ERROR) {
         goto fh_exit;
     }
@@ -535,7 +561,8 @@ fh_exit:
 seL4_MessageInfo_t monitor_call_deploy_to_protocon(microkit_channel ch,
                                                    seL4_Word pc_id,
                                                    seL4_Word peer_mask,
-                                                   seL4_Word peers_all)
+                                                   seL4_Word peers_all,
+                                                   uint64_t minimum_heap_size)
 {
     protocon_lifecycle_state_t lifecycle;
     monitor_deploy_context_t *context = NULL;
@@ -565,7 +592,7 @@ seL4_MessageInfo_t monitor_call_deploy_to_protocon(microkit_channel ch,
     if (peer_mask & ((seL4_Word)1U << pc_id)) {
         return microkit_msginfo_new(MON_INVALID_PEER_SET, 0);
     }
-    err = monitor_deploy_request_begin(ch, 1, &context);
+    err = monitor_deploy_request_begin(ch, 1, minimum_heap_size, &context);
     if (err != MON_NO_ERROR) {
         return microkit_msginfo_new(err, 0);
     }
@@ -593,7 +620,9 @@ seL4_MessageInfo_t monitor_call_deploy_result(microkit_channel ch)
     return reply;
 }
 
-static pc_monitor_error protocon_deploy_to_protocon(payload_info_t *info, uint32_t pc_id)
+static pc_monitor_error protocon_deploy_to_protocon(payload_info_t *info,
+                                                    uint32_t pc_id,
+                                                    uint64_t minimum_heap_size)
 {
     seL4_MessageInfo_t reclaim;
     uint64_t started_at;
@@ -601,6 +630,7 @@ static pc_monitor_error protocon_deploy_to_protocon(payload_info_t *info, uint32
     protocon_svc_req_t req = {0};
 
     service_manifest_parse(info, &req);
+    req.minimum_heap_size = minimum_heap_size;
     service_planner_select_protocon_by_id(&req, &plan, protocon_states, pc_id);
 
     pc_monitor_error err = protocon_deploy_plan_check(&plan);
@@ -632,7 +662,10 @@ static pc_monitor_error protocon_deploy_execute(payload_info_t *info, deploy_pla
     /* Copy the payload and symbol metadata into the Protocon image region. */
     MONITOR_PROFILE_TRACE_SET(payload_copy);
     {
-        protocon_pre_instantiate(plan, info);
+        if (!protocon_pre_instantiate(plan, info)) {
+            monitor_profile_fail(pc_id);
+            return MON_FAIL_TO_DEPLOY;
+        }
     }
     MONITOR_PROFILE_TRACE_RECORD(payload_copy, pc_id, PC_PROFILE_DEPLOY_PAYLOAD_COPY);
 

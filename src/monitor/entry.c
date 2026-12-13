@@ -16,6 +16,7 @@
 #include <carrels-monitor.h>
 #include <monitor/config/requester_config.h>
 #include <monitor/topology.h>
+#include <monitor/pd_memory.h>
 #include <libmicrokitco.h>
 
 __attribute__((__section__(".serial_client_config"))) serial_client_config_t serial_config;
@@ -55,6 +56,9 @@ __attribute__((section(".monitor_topology"))) monitor_topology_config_t monitor_
 __attribute__((section(".monitor_requesters")))
 monitor_requester_config_t monitor_requester_config;
 
+__attribute__((section(".monitor_pd_memory")))
+monitor_pd_memory_config_t monitor_pd_memory;
+
 /* Compatibility fallback for existing single-requester system descriptions. */
 uintptr_t __carrels_payload_start;
 size_t __carrels_payload_capacity;
@@ -63,6 +67,7 @@ seL4_Word pd_io_acl_rule = 0;
 
 void init(void)
 {
+#ifndef CARRELS_MONITOR_NO_SERIAL
     assert(serial_config_check_magic(&serial_config));
     if (serial_config.rx.queue.vaddr != NULL) {
         serial_queue_init(&serial_rx_queue_handle,
@@ -75,6 +80,7 @@ void init(void)
                       serial_config.tx.data.size,
                       serial_config.tx.data.vaddr);
     serial_putchar_init(serial_config.tx.id, &serial_tx_queue_handle);
+#endif
 
     assert(fs_config_check_magic(&fs_config));
 
@@ -109,7 +115,7 @@ void init(void)
 
 seL4_MessageInfo_t protected(microkit_channel ch, microkit_msginfo msginfo)
 {
-    return monitor_main_handle_pccall(ch);
+    return monitor_main_handle_pccall(ch, msginfo);
 }
 
 void notified(microkit_channel ch)

@@ -6,6 +6,7 @@
 
 #include <carrels-monitor.h>
 #include <libtrustedlo.h>
+#include <tsldr_vm_layout.h>
 
 static inline bool service_manifest_check_type(protocon_svc_type_t svc_type)
 {
@@ -88,6 +89,56 @@ static bool elf_header_is_valid(const Elf64_Ehdr *header, uint64_t elf_size)
     return true;
 }
 
+static bool elf_load_segment_valid(const Elf64_Phdr *segment, uint64_t elf_size)
+{
+    if (segment->p_vaddr < TSLDR_VM_CONTAINER_PROGRAM_BASE ||
+        segment->p_filesz > segment->p_memsz) {
+        return false;
+    }
+
+    return range_fits(segment->p_offset, segment->p_filesz, elf_size);
+}
+
+static bool elf_load_span_size(const Elf64_Ehdr *header, uint64_t elf_size,
+                               uint64_t *load_span_size)
+{
+    const Elf64_Phdr *phdr;
+    uint64_t required = 0;
+    uint64_t offset;
+    uint64_t end;
+
+    if (header->e_phnum == 0 ||
+        header->e_entry < TSLDR_VM_CONTAINER_PROGRAM_BASE) {
+        return false;
+    }
+
+    phdr = (const Elf64_Phdr *)((const char *)header + header->e_phoff);
+    required = header->e_entry - TSLDR_VM_CONTAINER_PROGRAM_BASE + 1;
+    for (Elf64_Half index = 0; index < header->e_phnum; index++) {
+        if (phdr[index].p_type != PT_LOAD) {
+            continue;
+        }
+
+        if (!elf_load_segment_valid(&phdr[index], elf_size)) {
+            return false;
+        }
+
+        offset = phdr[index].p_vaddr - TSLDR_VM_CONTAINER_PROGRAM_BASE;
+        if (offset > TSLDR_VM_CONTAINER_PROGRAM_SIZE ||
+            phdr[index].p_memsz > TSLDR_VM_CONTAINER_PROGRAM_SIZE - offset) {
+            return false;
+        }
+
+        end = offset + phdr[index].p_memsz;
+        if (end > required) {
+            required = end;
+        }
+    }
+
+    *load_span_size = required;
+    return required <= TSLDR_VM_CONTAINER_PROGRAM_SIZE;
+}
+
 seL4_Error service_manifest_header_parse(payload_info_t *info,
                                          uintptr_t base,
                                          size_t capacity)
@@ -97,6 +148,7 @@ seL4_Error service_manifest_header_parse(payload_info_t *info,
     uint32_t entries_num = 0;
     Elf64_Ehdr *header_payload = NULL;
     uint64_t elf_payload_size = 0;
+    bool load_span_valid;
 
     if (service_manifest_check(header_manifest, capacity)) {
         TSLDR_DBG_PRINT(PROGNAME "img format is not correct\n");
@@ -109,6 +161,14 @@ seL4_Error service_manifest_header_parse(payload_info_t *info,
     header_payload = (Elf64_Ehdr *)service_manifest_retrieve_elf(header_manifest, base);
     if (!elf_header_is_valid(header_payload, header_manifest->elf_size)) {
         TSLDR_DBG_PRINT(PROGNAME "invalid ELF header or out-of-bounds ELF table\n");
+        return -1;
+    }
+
+    load_span_valid = elf_load_span_size(header_payload,
+                                         header_manifest->elf_size,
+                                         &info->load_span_size);
+    if (!load_span_valid) {
+        TSLDR_DBG_PRINT(PROGNAME "invalid ELF load range\n");
         return -1;
     }
 
@@ -128,6 +188,8 @@ seL4_Error service_manifest_header_parse(payload_info_t *info,
 
 void service_manifest_parse(payload_info_t *info, protocon_svc_req_t *req)
 {
+    req->elf_size = info->elf_payload_size;
+    req->load_span_size = info->load_span_size;
     for (int i = 0; i < info->service_count; ++i) {
         const service_manifest_entry_t *entry = &info->service_entries[i];
         protocon_svc_type_t type = entry->type;

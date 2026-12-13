@@ -22,8 +22,10 @@ PC_LIBTRUSTEDLO_SOURCES := $(wildcard \
 	$(PC_LIBTRUSTEDLO_DIR)/loader/*.pnk \
 	$(PC_LIBTRUSTEDLO_DIR)/trampoline/*.c \
 	$(PC_LIBTRUSTEDLO_DIR)/include/*.h \
+	$(PC_LIBTRUSTEDLO_DIR)/tools/gen_vm_layout.py \
 	$(PC_LIBTRUSTEDLO_DIR)/Makefile \
 	$(PC_LIBTRUSTEDLO_DIR)/loader/ld.mk)
+PC_LIBTRUSTEDLO_SOURCES += $(PROTOCON_VM_LAYOUT)
 
 pc/$(PC_LIBTRUSTEDLO_OBJ): pc $(PC_LIBTRUSTEDLO_SOURCES)
 	$(MAKE) -f $(PC_LIBTRUSTEDLO_DIR)/Makefile \

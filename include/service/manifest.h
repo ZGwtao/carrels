@@ -35,6 +35,8 @@ _Static_assert(sizeof(service_manifest_entry_t) == 20, "Invalid manifest entry s
 typedef struct {
     Elf64_Ehdr *header_payload;
     uint64_t elf_payload_size;
+    /* Span required in the PD program region after loading this ELF. */
+    uint64_t load_span_size;
     uint32_t service_count;
     service_manifest_entry_t *service_entries;
 } payload_info_t;
@@ -43,8 +45,17 @@ typedef struct {
 
 typedef struct {
     uint32_t service_count;
+    /* Bytes in the application ELF file inside the deployment payload. */
+    // elf is smaller than the image, which also includes wrapper & symbol info
+    uint64_t elf_size;
+    /* Span from the program base through the ELF entry and PT_LOAD segments. */
+    uint64_t load_span_size;
+    /* Minimum heap capacity requested by the caller, in bytes. */
+    uint64_t minimum_heap_size;
+
     uint32_t service_count_per_type[SVC_TYPE_MAX_NUM];
     service_manifest_entry_t *service_entries[PROTOCON_MANIFEST_MAX_SERVICES];
+
     Elf64_Addr payload_e_entry;
 } protocon_svc_req_t;
 

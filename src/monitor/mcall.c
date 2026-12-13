@@ -9,7 +9,8 @@
 #include <monitor/init/boot.h>
 #include <service/cache.h>
 
-seL4_MessageInfo_t monitor_main_handle_pccall(microkit_channel ch)
+seL4_MessageInfo_t monitor_main_handle_pccall(microkit_channel ch,
+                                               microkit_msginfo msginfo)
 {
     /* get the first word of the message */
     seL4_Word call_id = microkit_mr_get(0);
@@ -17,16 +18,24 @@ seL4_MessageInfo_t monitor_main_handle_pccall(microkit_channel ch)
 
     /* call for the container monitor */
     switch (call_id) {
-    case PC_MONITOR_CALL_DEPLOY:
+    case PC_MONITOR_CALL_DEPLOY: {
         TSLDR_DBG_PRINT(PROGNAME "Deploy an application to a dynamic PD\n");
         seL4_Word num_req_pc = microkit_mr_get(1);
-        ret = monitor_call_deploy_first_half(ch, num_req_pc);
+        uint64_t minimum_heap_size;
+        minimum_heap_size = microkit_msginfo_get_count(msginfo) >= 3 ?
+            microkit_mr_get(2) : 0;
+        ret = monitor_call_deploy_first_half(ch, num_req_pc, minimum_heap_size);
         break;
+    }
     case PC_MONITOR_CALL_DEPLOY_TO_PROTOCON: {
         seL4_Word pc_id = microkit_mr_get(1);
         seL4_Word peer_mask = microkit_mr_get(2);
         seL4_Word peers_all = microkit_mr_get(3);
-        ret = monitor_call_deploy_to_protocon(ch, pc_id, peer_mask, peers_all);
+        uint64_t minimum_heap_size;
+        minimum_heap_size = microkit_msginfo_get_count(msginfo) >= 5 ?
+            microkit_mr_get(4) : 0;
+        ret = monitor_call_deploy_to_protocon(ch, pc_id, peer_mask, peers_all,
+                                              minimum_heap_size);
         break;
     }
     case PC_MONITOR_CALL_DEPLOY_RESULT:

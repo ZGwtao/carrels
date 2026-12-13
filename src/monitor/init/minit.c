@@ -9,6 +9,7 @@
 #include <assert.h>
 #include <sddf/util/printf.h>
 #include <monitor/topology.h>
+#include <monitor/pd_memory.h>
 
 dlg_header_t dlg;
 svc_t svc;
@@ -171,6 +172,11 @@ static inline void ca_monitor_init_get_pcnum(uint32_t delegator_cnt, ca_monitor_
 static inline void ca_monitor_init_protocon_states(uint64_t pc_num)
 {
     bool topology_valid = monitor_topology_valid((uint32_t)pc_num);
+
+    if (monitor_pd_memory.magic != 0 && !monitor_pd_memory_valid((uint32_t)pc_num)) {
+        TSLDR_DBG_PRINT(PROGNAME "Invalid Protocon memory configuration\n");
+        microkit_internal_crash(-1);
+    }
 
     if (monitor_topology.magic != 0 && !topology_valid) {
         TSLDR_DBG_PRINT(PROGNAME "Ignoring invalid Protocon core topology\n");

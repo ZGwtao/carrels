@@ -17,7 +17,6 @@ CHN = SDF.Channel
 MAX_REQUESTERS = 4
 REQUESTER_CONFIG_MAGIC = 0x43505251
 REQUESTER_PAYLOAD_BASE = 0x07000000
-REQUESTER_PAYLOAD_CAPACITY = 0x00800000
 REQUESTER_REGION_STRIDE = 0x01800000
 MONITOR_TXLO_BASE = 0x06000000
 MONITOR_TRAMPOLINE_BASE = 0x06800000
@@ -27,6 +26,13 @@ REQUESTER_TRAMPOLINE_BASE = 0x06000000
 REQUESTER_APPLICATION_BASE = 0x0B000000
 REQUESTER_PPC_CHANNEL_BASE = 23
 REQUESTER_NOTIFY_CHANNEL_BASE = 15
+
+
+def valid_region_size(size: int, limit: int | None) -> bool:
+    if size <= 0 or size % 0x1000:
+        return False
+
+    return limit is None or size <= limit
 
 
 class CarrelsContainerEngine:
@@ -59,6 +65,7 @@ class CarrelsContainerEngine:
         self._free_cids: set[int] = set(range(cid_limit))
         self._client_cids: dict[PD, int] = {}
         self._requester_payloads: list[tuple[int, int]] = []
+        self._client_memory: list[tuple[int, int, int]] = []
 
     def allocate_cid(self, client: PD) -> int:
         if not self._free_cids:
@@ -72,9 +79,10 @@ class CarrelsContainerEngine:
         prefix = f"{self.engine.name}/{pd_name}/"
         return MR(self.sdf, name=prefix + mr_name.lower(), size=size)
 
-    def create_txlo_mr(self, pd_name: str, mr_name: str) -> MR:
+    def create_txlo_mr(self, pd_name: str, mr_name: str,
+                       size: int | None = None) -> MR:
         prefix = f"{self.engine.name}/{pd_name}/"
-        mr_size = self.layout_txlo.size(mr_name)
+        mr_size = self.layout_txlo.size(mr_name) if size is None else size
         return MR(self.sdf, name=prefix + mr_name.lower(), size=mr_size)
 
     def create_map_exec(self, mr: MR, vaddr: int, setvar_vaddr: str | None = None) -> MAP:
@@ -114,8 +122,8 @@ class CarrelsContainerEngine:
                                                         setvar_vaddr="sym_buffer_vaddr",
                                                         setvar_size="sym_buffer_size"))
 
-    def setup_mr_images(self, pc: PD, cid: int):
-        container_elf = self.create_txlo_mr(pc.name, "CONTAINER_IMAGE")
+    def setup_mr_images(self, pc: PD, cid: int, image_size: int):
+        container_elf = self.create_txlo_mr(pc.name, "CONTAINER_IMAGE", image_size)
         trampoline_elf = self.create_txlo_mr(pc.name, "TRAMPOLINE_IMAGE")
         self.sdf.add_mr(container_elf)
         self.sdf.add_mr(trampoline_elf)
@@ -155,23 +163,42 @@ class CarrelsContainerEngine:
         pc.add_map(self.create_map_txlo_data_mr(txlo_context, "LOADER_CONTEXT"))
         pc.add_map(self.create_map_txlo_exec_mr(txlo_exec, "LOADER_PROGRAM"))
 
-    def setup_mr_application(self, pc: PD):
+    def setup_mr_application(self, pc: PD, program_size: int):
         container_stack = self.create_txlo_mr(pc.name, "CONTAINER_STACK")
-        container_exec = self.create_txlo_mr(pc.name, "CONTAINER_PROGRAM")
+        container_exec = self.create_txlo_mr(pc.name, "CONTAINER_PROGRAM", program_size)
         self.sdf.add_mr(container_stack)
         self.sdf.add_mr(container_exec)
 
         pc.add_map(self.create_map_txlo_data_mr(container_stack, "CONTAINER_STACK"))
         pc.add_map(self.create_map_txlo_exec_mr(container_exec, "CONTAINER_PROGRAM"))
 
-    def add_client(self, pc: PD) -> int:
+    def add_client(self, pc: PD, image_size: int | None = None,
+                   program_size: int | None = None,
+                   heap_size: int | None = None) -> int:
+        if image_size is None:
+            image_size = self.layout_txlo.size("CONTAINER_IMAGE")
+
+        if program_size is None:
+            program_size = self.layout_txlo.size("CONTAINER_PROGRAM")
+
+        heap_size = self.uk_heap_size if heap_size is None else heap_size
+
+        for name, size, limit in (
+            ("image", image_size, self.layout_txlo.size("CONTAINER_IMAGE")),
+            ("program", program_size, self.layout_txlo.size("CONTAINER_PROGRAM")),
+            ("heap", heap_size, None),
+        ):
+            if not valid_region_size(size, limit):
+                raise ValueError(f"Invalid {name} size for {pc.name}: {size}")
+
         cid = self.allocate_cid(pc)
+        self._client_memory.append((image_size, program_size, heap_size))
         self.engine.add_child_pd(pc, child_id=cid)
 
-        self.setup_mr_images(pc, cid)
+        self.setup_mr_images(pc, cid, image_size)
         self.setup_mr_txlo(pc, cid)
         self.setup_mr_trampoline(pc)
-        self.setup_mr_application(pc)
+        self.setup_mr_application(pc, program_size)
 
         self.sdf.add_channel(CHN(a=self.engine, b=pc, a_id=(24 + cid), b_id=15, pp_b=True))
 
@@ -179,7 +206,7 @@ class CarrelsContainerEngine:
         the things above are for setting up the regions for a normal conatiner
         the things below are for unikernels specifically.
         """
-        uk_heap = self.create_mr(pc.name, "uk_heap", self.uk_heap_size)
+        uk_heap = self.create_mr(pc.name, "uk_heap", heap_size)
         self.sdf.add_mr(uk_heap)
         pc.add_map(self.create_map_cached_data(
             uk_heap,
@@ -189,6 +216,16 @@ class CarrelsContainerEngine:
         ))
 
         return cid
+
+    def serialise_pd_memory_config(self, output_dir: str, capacity: int) -> Path:
+        if len(self._client_memory) > capacity:
+            raise ValueError("More clients than PD memory configuration slots")
+        entries = self._client_memory + [(0, 0, 0)] * (capacity - len(self._client_memory))
+        data = struct.pack(f"<II{3 * capacity}Q", 0x43504D45, len(self._client_memory),
+                           *(size for entry in entries for size in entry))
+        output = Path(output_dir, f"{self.engine.name}_pd_memory.data")
+        output.write_bytes(data)
+        return output
 
     def connect_orchestrator(self, requester_index: int = 0,
                              orchestrator: PD | None = None,
@@ -231,7 +268,7 @@ class CarrelsContainerEngine:
 
         if image_application is None:
             image_application = MR(self.sdf, prefix + "application",
-                                   REQUESTER_PAYLOAD_CAPACITY)
+                                   self.layout_txlo.size("CONTAINER_IMAGE"))
             self.sdf.add_mr(image_application)
 
         payload_capacity = image_application.size

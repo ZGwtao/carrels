@@ -7,6 +7,42 @@
 #include <assert.h>
 #include <carrels-monitor.h>
 #include <monitor_vm_layout.h>
+#include <monitor/pd_memory.h>
+
+static bool service_planner_memory_fits(const protocon_svc_req_t *req,
+                                        const pc_state_t *state)
+{
+    const mktsymb_header_t *symbols = &state->sym_header;
+    const uint8_t *cursor = symbols->symbols;
+    monitor_pd_memory_entry_t memory = monitor_pd_memory_for(state->pc_id);
+    uint64_t metadata_size;
+
+    for (uint32_t index = 0; index < symbols->symbol_cnt; index++) {
+        mktsymb_symbol_t symbol;
+        cursor = mktsymb_read_symbol(cursor, &symbol);
+    }
+
+    metadata_size = sizeof(protocon_image_header_t) +
+                    (uint64_t)(cursor - symbols->base);
+    return req->load_span_size <= memory.program_size &&
+           req->minimum_heap_size <= memory.heap_size &&
+           metadata_size <= memory.image_size &&
+           req->elf_size <= memory.image_size - metadata_size;
+}
+
+static bool service_planner_capacity_precedes(monitor_pd_memory_entry_t candidate,
+                                              monitor_pd_memory_entry_t current)
+{
+    if (candidate.image_size != current.image_size) {
+        return candidate.image_size < current.image_size;
+    }
+
+    if (candidate.program_size != current.program_size) {
+        return candidate.program_size < current.program_size;
+    }
+
+    return candidate.heap_size < current.heap_size;
+}
 
 static inline bool service_planner_can_satisfy_request(const protocon_svc_req_t *req,
                                                        const uint32_t avail_service_per_type[])
@@ -50,8 +86,13 @@ static bool service_planner_select_matching_protocon(const protocon_svc_req_t *r
                                                       const pc_state_t *protocon_states,
                                                       int preferred_core)
 {
+    int best_pc_id = -1;
+    monitor_pd_memory_entry_t best_memory = {0};
+
     for (int pc_id = 0; pc_id < PC_CHILD_PER_MONITOR_MAX_NUM; ++pc_id) {
         protocon_lifecycle_state_t lifecycle = protocon_states[pc_id].life_cycle_state;
+        monitor_pd_memory_entry_t memory;
+        bool services_available;
 
         if (lifecycle != PROTOCON_PASSIVE && lifecycle != PROTOCON_RECLAIMABLE) {
             continue;
@@ -62,18 +103,34 @@ static bool service_planner_select_matching_protocon(const protocon_svc_req_t *r
             continue;
         }
 
-        if (!service_planner_can_satisfy_request(
-                req,
-                protocon_states[pc_id].resource_quota.avail_service_per_type)) {
+        services_available = service_planner_can_satisfy_request(
+            req, protocon_states[pc_id].resource_quota.avail_service_per_type);
+        if (!services_available) {
             continue;
         }
 
-        plan->pc_id = pc_id;
-        plan->requires_reclaim = lifecycle == PROTOCON_RECLAIMABLE;
-        return true;
+        if (!service_planner_memory_fits(req, &protocon_states[pc_id])) {
+            continue;
+        }
+
+        memory = monitor_pd_memory_for(pc_id);
+        if (best_pc_id >= 0 &&
+            !service_planner_capacity_precedes(memory, best_memory)) {
+            continue;
+        }
+
+        best_pc_id = pc_id;
+        best_memory = memory;
     }
 
-    return false;
+    if (best_pc_id < 0) {
+        return false;
+    }
+
+    plan->pc_id = best_pc_id;
+    plan->requires_reclaim = protocon_states[best_pc_id].life_cycle_state ==
+                             PROTOCON_RECLAIMABLE;
+    return true;
 }
 
 static bool service_planner_can_select_by_id(const protocon_svc_req_t *req,
@@ -93,8 +150,9 @@ static bool service_planner_can_select_by_id(const protocon_svc_req_t *req,
     }
 
     return service_planner_can_satisfy_request(
-        req,
-        protocon_states[pc_id].resource_quota.avail_service_per_type);
+               req,
+               protocon_states[pc_id].resource_quota.avail_service_per_type) &&
+           service_planner_memory_fits(req, &protocon_states[pc_id]);
 }
 
 void service_planner_select_protocon_on_core(const protocon_svc_req_t *req,

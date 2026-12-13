@@ -59,7 +59,8 @@ pc:
 	mkdir -p $@
 
 $(PC_MONITOR_VM_LAYOUT_HEADER): pc \
-		$(PC_MONITOR_VM_LAYOUT) $(PC_MONITOR_VM_LAYOUT_GEN)
+		$(PC_MONITOR_VM_LAYOUT) $(PROTOCON_VM_LAYOUT) \
+		$(PC_MONITOR_VM_LAYOUT_GEN)
 	@mkdir -p $(dir $@)
 	python3 -B $(PC_MONITOR_VM_LAYOUT_GEN) \
 		--config $(PC_MONITOR_VM_LAYOUT) \

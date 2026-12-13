@@ -26,6 +26,8 @@ typedef struct {
     uintptr_t payload_start;
     /* Maximum number of bytes available in the payload buffer. */
     size_t payload_capacity;
+    /* Minimum heap capacity requested by the caller, in bytes. */
+    uint64_t minimum_heap_size;
     /* Whether target_pc selects the destination rather than the planner. */
     bool targeted;
     /* Whether this requester currently owns an unfinished deployment. */
@@ -50,13 +52,17 @@ extern monitor_requester_config_t monitor_requester_config;
 extern uintptr_t __carrels_payload_start;
 extern size_t __carrels_payload_capacity;
 
-seL4_MessageInfo_t monitor_call_deploy_first_half(microkit_channel ch, seL4_Word num_req_pc);
+/* The optional final message register specifies minimum heap bytes; omitted means zero. */
+seL4_MessageInfo_t monitor_call_deploy_first_half(microkit_channel ch,
+                                                  seL4_Word num_req_pc,
+                                                  uint64_t minimum_heap_size);
 
 /* Start a targeted deployment using the image in the orchestrator/monitor payload region. */
 seL4_MessageInfo_t monitor_call_deploy_to_protocon(microkit_channel ch,
                                                    seL4_Word pc_id,
                                                    seL4_Word peer_mask,
-                                                   seL4_Word peers_all);
+                                                   seL4_Word peers_all,
+                                                   uint64_t minimum_heap_size);
 
 /* Return the result shared by targeted and Monitor-selected deployments. */
 seL4_MessageInfo_t monitor_call_deploy_result(microkit_channel ch);
