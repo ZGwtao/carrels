@@ -21,8 +21,6 @@ REQUESTER_REGION_STRIDE = 0x01800000
 MONITOR_TXLO_BASE = 0x06000000
 MONITOR_TRAMPOLINE_BASE = 0x06800000
 EXTENDED_MONITOR_TXLO_BASE = 0x60000000
-REQUESTER_TXLO_BASE = 0x04000000
-REQUESTER_TRAMPOLINE_BASE = 0x06000000
 REQUESTER_APPLICATION_BASE = 0x0B000000
 REQUESTER_PPC_CHANNEL_BASE = 23
 REQUESTER_NOTIFY_CHANNEL_BASE = 15
@@ -229,7 +227,11 @@ class CarrelsContainerEngine:
 
     def connect_orchestrator(self, requester_index: int = 0,
                              orchestrator: PD | None = None,
-                             application_mr: MR | None = None):
+                             application_mr: MR | None = None,
+                             ppc_requester_channel: int = 1,
+                             completion_requester: PD | None = None,
+                             completion_requester_channel: int = 30,
+                             requester_payload_vaddr: int = REQUESTER_APPLICATION_BASE):
         requester: PD
         prefix: str
         monitor_offset: int
@@ -242,6 +244,7 @@ class CarrelsContainerEngine:
         image_application: MR
         ppc_channel: int
         completion_channel: int
+        completion_target: PD
 
         if requester_index != len(self._requester_payloads):
             raise ValueError("Monitor requesters must be connected in index order")
@@ -285,23 +288,25 @@ class CarrelsContainerEngine:
             payload_start,
         ))
 
-        requester.add_map(self.create_map_cached_data(image_txlo,
-                                                      REQUESTER_TXLO_BASE))
-        requester.add_map(self.create_map_cached_data(
-            image_trampoline,
-            REQUESTER_TRAMPOLINE_BASE,
-        ))
         requester.add_map(self.create_map_cached_data(
             image_application,
-            REQUESTER_APPLICATION_BASE,
+            requester_payload_vaddr,
         ))
 
         ppc_channel = REQUESTER_PPC_CHANNEL_BASE - requester_index
         completion_channel = REQUESTER_NOTIFY_CHANNEL_BASE - requester_index
+
         self.sdf.add_channel(CHN(a=self.engine, b=requester,
-                                 a_id=ppc_channel, b_id=1, pp_b=True))
-        self.sdf.add_channel(CHN(a=self.engine, b=requester,
-                                 a_id=completion_channel, b_id=30))
+                                 a_id=ppc_channel, b_id=ppc_requester_channel,
+                                 pp_b=True))
+
+        completion_target = requester
+        if completion_requester is not None:
+            completion_target = completion_requester
+
+        self.sdf.add_channel(CHN(a=self.engine, b=completion_target,
+                                 a_id=completion_channel,
+                                 b_id=completion_requester_channel))
 
         self._requester_payloads.append((payload_start, payload_capacity))
 
