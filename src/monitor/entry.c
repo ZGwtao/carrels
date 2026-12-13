@@ -65,6 +65,33 @@ size_t __carrels_payload_capacity;
 
 seL4_Word pd_io_acl_rule = 0;
 
+#ifdef CARRELS_MONITOR_NO_SERIAL
+void _sddf_putchar(char character)
+{
+    microkit_dbg_putc(character);
+}
+#endif
+
+static void monitor_init_network(void)
+{
+    /* Service-free systems do not provide network queues. */
+    if (net_config.rx.free_queue.vaddr == NULL) {
+        return;
+    }
+
+    assert(net_config_check_magic(&net_config));
+    assert(net_config_check_magic(&net_vswitch_orchestrator_config));
+    net_queue_init(&net_rx_queue,
+                   net_config.rx.free_queue.vaddr,
+                   net_config.rx.active_queue.vaddr,
+                   net_config.rx.num_buffers);
+    net_queue_init(&net_tx_queue,
+                   net_config.tx.free_queue.vaddr,
+                   net_config.tx.active_queue.vaddr,
+                   net_config.tx.num_buffers);
+    net_buffers_init(&net_tx_queue, 0);
+}
+
 void init(void)
 {
 #ifndef CARRELS_MONITOR_NO_SERIAL
@@ -90,17 +117,7 @@ void init(void)
     fs_completion_queue = fs_config.server.completion_queue.vaddr;
     fs_share = fs_config.server.share.vaddr;
 
-    assert(net_config_check_magic(&net_config));
-    assert(net_config_check_magic(&net_vswitch_orchestrator_config));
-    net_queue_init(&net_rx_queue,
-                   net_config.rx.free_queue.vaddr,
-                   net_config.rx.active_queue.vaddr,
-                   net_config.rx.num_buffers);
-    net_queue_init(&net_tx_queue,
-                   net_config.tx.free_queue.vaddr,
-                   net_config.tx.active_queue.vaddr,
-                   net_config.tx.num_buffers);
-    net_buffers_init(&net_tx_queue, 0);
+    monitor_init_network();
 
     stack_ptrs_arg_array_t costacks;
 
