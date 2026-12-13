@@ -231,7 +231,7 @@ static void process_stream(void)
     bool sent = send_packet(VSOCK_OP_RW, reply, sizeof(reply));
     if (request_header.op == CRI_START_CONTAINER ||
         request_header.op == CRI_STOP_CONTAINER) {
-        sddf_printf("[@vsock_backend] CRI op=%u request=%u status=%u reply=%s\n",
+        sddf_printf("[@orchestrator] CRI op=%u request=%u status=%u reply=%s\n",
                     request_header.op, request_header.request_id,
                     response_header.status, sent ? "queued" : "dropped");
     }
@@ -262,7 +262,7 @@ static void process_packet(const void *packet, uint32_t packet_len)
         if (connected || h.dst_port != CRI_PORT) return;
         connected = true; peer_cid = h.src_cid; peer_port = h.src_port;
         stream_len = 0; (void)send_packet(VSOCK_OP_RESPONSE, NULL, 0);
-        sddf_printf("[@vsock_backend] CRI shim connected\n"); return;
+        sddf_printf("[@orchestrator] CRI shim connected\n"); return;
     }
     if (!connected || h.src_cid != peer_cid || h.src_port != peer_port || h.dst_port != CRI_PORT) return;
     if (h.op == VSOCK_OP_RW) {
@@ -284,7 +284,7 @@ void cri_runtime_init(void)
     virtio_vsock_queue_init(&transport, c->tx_queue.vaddr, c->tx_data.vaddr,
                             c->rx_queue.vaddr, c->rx_data.vaddr,
                             c->capacity, c->buffer_size);
-    sddf_printf("[@vsock_backend] CRI runtime listening on CID 2 port %u\n", CRI_PORT);
+    sddf_printf("[@orchestrator] CRI runtime listening on CID 2 port %u\n", CRI_PORT);
 }
 
 void cri_runtime_notified(void)

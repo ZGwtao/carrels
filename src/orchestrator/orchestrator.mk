@@ -18,7 +18,7 @@ pc/microrl.o: $(PC_MICRORL_SRC_DIR)/microrl.c | pc
 	@mkdir -p $(dir $@)
 	$(CC) -c $(CFLAGS) $< -o $@
 
-vsock_backend.elf: LDFLAGS += -L$(BOARD_DIR)/lib
-vsock_backend.elf: $(PC_ORCHESTRATOR_OBJS) \
+orchestrator.elf: LDFLAGS += -L$(BOARD_DIR)/lib
+orchestrator.elf: $(PC_ORCHESTRATOR_OBJS) \
 		$(PC_LIBMICROKITCO_OBJ) pc/$(PC_LIBTRUSTEDLO_OBJ) libsddf_util.a
 	$(LD) $(LDFLAGS) $^ $(LIBS) -o $@

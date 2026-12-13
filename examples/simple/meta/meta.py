@@ -98,7 +98,7 @@ def connect_vsock_transport(sdf: SDF, output_dir: str, vmm_pd: PD, backend: PD):
         vmm_maps[0], vmm_maps[2], vmm_maps[1], vmm_maps[3],
     )
     serialise_vsock_config(
-        output_dir, "vsock_backend",
+        output_dir, "orchestrator",
         backend_maps[0], backend_maps[2], backend_maps[1], backend_maps[3],
     )
 
@@ -348,7 +348,7 @@ def init_filesystems(sdf: SDF, blk_system, pd_engine, pd_orchestrator, protocons
     blk_queue_capacity = fatfs_blk_queue_capacity(protocon_count)
     pd_fs_engine = PD("engine_fs", "engine_fs.elf", priority=96,
                       stack_size=0x20000)
-    pd_fs_orchestrator = PD("vsock_backend_fs", "vsock_backend_fs.elf",
+    pd_fs_orchestrator = PD("orchestrator_fs", "orchestrator_fs.elf",
                             priority=96, stack_size=0x20000)
     engine_fs = LionsOs.FileSystem.Ram(sdf, pd_fs_engine, pd_engine)
     orchestrator_fs = LionsOs.FileSystem.Ram(
@@ -476,12 +476,12 @@ def update_generated_elfs(protocon_fs_pds, net_copiers) -> None:
     #     f"net_copy_{k8s_net_copier.name}",
     # )
 
-    elf.copy_elf("ramfs_server", "vsock_backend_fs", None)
+    elf.copy_elf("ramfs_server", "orchestrator_fs", None)
     elf.copy_elf("ramfs_server", "engine_fs", None)
     for fs_pd in protocon_fs_pds:
         elf.copy_elf("fat", fs_pd.name, None)
 
-    for name in ("vsock_backend_fs", "engine_fs"):
+    for name in ("orchestrator_fs", "engine_fs"):
         elf.update_elf_section(name + ".elf", "fs_server_config", "fs_server_" + name)
         elf.update_elf_section(name + ".elf", "serial_client_config", "serial_client_" + name)
         elf.update_elf_section(name + ".elf", "timer_client_config", "timer_client_" + name)

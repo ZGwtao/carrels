@@ -100,8 +100,8 @@ Successful boot output includes:
 
 ```text
 k8s_vmm is ready
-[@vsock_backend] CRI runtime listening on CID 2 port 1234
-[@vsock_backend] CRI shim connected
+[@orchestrator] CRI runtime listening on CID 2 port 1234
+[@orchestrator] CRI shim connected
 ```
 
 In another terminal, wait for the guest kubelet to register:
