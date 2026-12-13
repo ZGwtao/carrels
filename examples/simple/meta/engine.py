@@ -21,7 +21,7 @@ REQUESTER_REGION_STRIDE = 0x01800000
 MONITOR_TXLO_BASE = 0x06000000
 MONITOR_TRAMPOLINE_BASE = 0x06800000
 EXTENDED_MONITOR_TXLO_BASE = 0x60000000
-REQUESTER_APPLICATION_BASE = 0x0B000000
+DEFAULT_REQUESTER_PAYLOAD_VADDR = 0x0B000000
 REQUESTER_PPC_CHANNEL_BASE = 23
 REQUESTER_NOTIFY_CHANNEL_BASE = 15
 
@@ -231,7 +231,7 @@ class CarrelsContainerEngine:
                              ppc_requester_channel: int = 1,
                              completion_requester: PD | None = None,
                              completion_requester_channel: int = 30,
-                             requester_payload_vaddr: int = REQUESTER_APPLICATION_BASE):
+                             requester_payload_vaddr: int = DEFAULT_REQUESTER_PAYLOAD_VADDR):
         requester: PD
         prefix: str
         monitor_offset: int
